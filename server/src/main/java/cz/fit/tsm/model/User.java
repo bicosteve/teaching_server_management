@@ -96,4 +96,19 @@ public class User {
 	public Instant getCreatedAt() {
 		return createdAt;
 	}
+
+	/**
+	 * Updates the editable profile fields during a student CSV re-import.
+	 * Does not touch email (the identity key), password, or role.
+	 */
+	public void updateProfile(String firstName, String lastName, String username) {
+		this.firstName = firstName;
+		this.lastName = lastName;
+		this.username = username;
+	}
+
+	/** Marks the user ACTIVE, e.g. when an inactive student is re-imported. */
+	public void activate() {
+		this.status = UserStatus.ACTIVE;
+	}
 }
