@@ -18,6 +18,7 @@ import java.util.regex.Pattern;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
+import org.springframework.stereotype.Component;
 
 /**
  * Parses and validates a student import CSV.
@@ -31,6 +32,7 @@ import org.apache.commons.csv.CSVRecord;
  * reported as errors). A missing or unrecognised header is a whole-file failure
  * ({@link CsvFormatException}).
  */
+@Component
 public class StudentCsvParser {
 
     private static final char BOM = '\ufeff';

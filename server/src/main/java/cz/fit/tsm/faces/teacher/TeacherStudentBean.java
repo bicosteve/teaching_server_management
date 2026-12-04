@@ -1,0 +1,147 @@
+package cz.fit.tsm.faces.teacher;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStreamWriter;
+import java.io.Serializable;
+import java.io.UncheckedIOException;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.primefaces.event.FileUploadEvent;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.stereotype.Component;
+import org.springframework.web.context.annotation.SessionScope;
+import org.springframework.web.server.ResponseStatusException;
+
+import cz.fit.tsm.dto.CourseResponse;
+import cz.fit.tsm.dto.GeneratedCredential;
+import cz.fit.tsm.dto.StudentImportResultResponse;
+import cz.fit.tsm.dto.UserResponse;
+import cz.fit.tsm.faces.common.HomeBean;
+import cz.fit.tsm.faces.common.Messages;
+import cz.fit.tsm.service.StudentImportService;
+import cz.fit.tsm.service.StudentImportService.ImportResult;
+import cz.fit.tsm.service.csv.CsvFormatException;
+import jakarta.inject.Named;
+
+/**
+ * Backs the teacher's "Manage Students" view: accepts a CSV upload, runs the
+ * import for the selected course, and holds the result plus the one-time
+ * generated credentials so the teacher can download them (re-downloadable for
+ * the session). The credentials are never persisted and are cleared on the next
+ * upload.
+ */
+@Named
+@Component
+@SessionScope
+public class TeacherStudentBean implements Serializable {
+
+	private static final long serialVersionUID = 1L;
+
+	private final StudentImportService studentImportService;
+	private final HomeBean homeBean;
+	private final TeacherCourseBean courseBean;
+
+	private StudentImportResultResponse result;
+	private List<GeneratedCredential> credentials = new ArrayList<>();
+
+	public TeacherStudentBean(StudentImportService studentImportService, HomeBean homeBean,
+			@Lazy TeacherCourseBean courseBean) {
+		this.studentImportService = studentImportService;
+		this.homeBean = homeBean;
+		this.courseBean = courseBean;
+	}
+
+	public void handleUpload(FileUploadEvent event) {
+		UserResponse user = homeBean.getCurrentUser();
+		CourseResponse course = courseBean.getSelectedCourse();
+		if (user == null || course == null) {
+			Messages.errorKey("f1.import.noCourse");
+			return;
+		}
+
+		// Clear any prior result/credentials before the new import.
+		this.result = null;
+		this.credentials = new ArrayList<>();
+
+		try (InputStream in = event.getFile().getInputStream()) {
+			ImportResult imported = studentImportService.importStudents(course.id(), user.id(), in);
+			this.result = imported.response();
+			this.credentials = new ArrayList<>(imported.credentials());
+			Messages.info(Messages.get("f1.import.done"));
+		}
+		catch (CsvFormatException ex) {
+			Messages.errorKey("f1.import.badHeader");
+		}
+		catch (ResponseStatusException ex) {
+			Messages.error(ex.getReason() != null ? ex.getReason() : Messages.get("f1.import.failed"));
+		}
+		catch (IOException ex) {
+			Messages.errorKey("f1.import.failed");
+		}
+	}
+
+	public StudentImportResultResponse getResult() {
+		return result;
+	}
+
+	public boolean isHasResult() {
+		return result != null;
+	}
+
+	/** Localised one-line summary of the import counts for the view. */
+	public String getSummary() {
+		if (result == null) {
+			return "";
+		}
+		return Messages.get("f1.import.summaryCounts")
+				.replace("{0}", Integer.toString(result.created()))
+				.replace("{1}", Integer.toString(result.updated()))
+				.replace("{2}", Integer.toString(result.alreadyEnrolled()))
+				.replace("{3}", Integer.toString(result.errors()));
+	}
+
+	public boolean isHasCredentials() {
+		return !credentials.isEmpty();
+	}
+
+	/**
+	 * Builds the credentials CSV ({@code login,password}) on demand from the
+	 * held list. Rebuilt each call so the download works repeatedly within the
+	 * session. Streamed to the teacher by
+	 * {@link cz.fit.tsm.controller.teacher.TeacherCredentialsDownloadController}
+	 * (a dedicated GET endpoint) rather than JSF {@code p:fileDownload}, which is
+	 * unreliable inside the AJAX-updated fragment.
+	 */
+	public byte[] buildCredentialsCsv() {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		try (Writer writer = new OutputStreamWriter(out, StandardCharsets.UTF_8)) {
+			writer.write("login,password\n");
+			for (GeneratedCredential credential : credentials) {
+				writer.write(csvField(credential.login()));
+				writer.write(",");
+				writer.write(csvField(credential.password()));
+				writer.write("\n");
+			}
+		}
+		catch (IOException ex) {
+			throw new UncheckedIOException("Failed to build credentials CSV", ex);
+		}
+		return out.toByteArray();
+	}
+
+	/** Minimal CSV quoting: wrap in quotes and double embedded quotes if needed. */
+	private static String csvField(String value) {
+		if (value == null) {
+			return "";
+		}
+		if (value.contains(",") || value.contains("\"") || value.contains("\n")) {
+			return "\"" + value.replace("\"", "\"\"") + "\"";
+		}
+		return value;
+	}
+}
