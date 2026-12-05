@@ -18,7 +18,7 @@ import org.springframework.web.context.annotation.SessionScope;
 import org.springframework.web.server.ResponseStatusException;
 
 import cz.fit.tsm.dto.CourseResponse;
-import cz.fit.tsm.dto.GeneratedCredential;
+import cz.fit.tsm.dto.IssuedCredential;
 import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
@@ -47,7 +47,7 @@ public class TeacherStudentBean implements Serializable {
 	private final TeacherCourseBean courseBean;
 
 	private StudentImportResultResponse result;
-	private List<GeneratedCredential> credentials = new ArrayList<>();
+	private List<IssuedCredential> credentials = new ArrayList<>();
 
 	public TeacherStudentBean(StudentImportService studentImportService, HomeBean homeBean,
 			@Lazy TeacherCourseBean courseBean) {
@@ -120,11 +120,11 @@ public class TeacherStudentBean implements Serializable {
 	public byte[] buildCredentialsCsv() {
 		ByteArrayOutputStream out = new ByteArrayOutputStream();
 		try (Writer writer = new OutputStreamWriter(out, StandardCharsets.UTF_8)) {
-			writer.write("login,password\n");
-			for (GeneratedCredential credential : credentials) {
+			writer.write("login,set_password_url\n");
+			for (IssuedCredential credential : credentials) {
 				writer.write(csvField(credential.login()));
 				writer.write(",");
-				writer.write(csvField(credential.password()));
+				writer.write(csvField(credential.setPasswordUrl()));
 				writer.write("\n");
 			}
 		}

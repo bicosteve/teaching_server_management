@@ -12,8 +12,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
-import cz.fit.tsm.dto.GeneratedCredential;
 import cz.fit.tsm.dto.ImportOutcome;
+import cz.fit.tsm.dto.IssuedCredential;
 import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.StudentImportRowOutcome;
 import cz.fit.tsm.repository.CourseRepository;
@@ -54,7 +54,7 @@ public class StudentImportService {
 	 * the generated credentials for newly created students, which the caller
 	 * holds in the session for the teacher's one-time download.
 	 */
-	public record ImportResult(StudentImportResultResponse response, List<GeneratedCredential> credentials) {
+	public record ImportResult(StudentImportResultResponse response, List<IssuedCredential> credentials) {
 	}
 
 	public ImportResult importStudents(UUID courseId, UUID teacherId, InputStream csv) {
@@ -64,7 +64,7 @@ public class StudentImportService {
 		ParsedStudentCsv parsed = parser.parse(csv);
 
 		List<StudentImportRowOutcome> rows = new ArrayList<>();
-		List<GeneratedCredential> credentials = new ArrayList<>();
+		List<IssuedCredential> credentials = new ArrayList<>();
 
 		// Rows that failed parse-level validation are reported as errors.
 		for (RowError error : parsed.errors()) {

@@ -27,6 +27,7 @@ import org.springframework.web.server.ResponseStatusException;
 import cz.fit.tsm.dto.ImportOutcome;
 import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.PasswordResetToken;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
@@ -44,6 +45,7 @@ class StudentImportServiceTest {
     private EnrollmentRepository enrollmentRepository;
     private CourseRepository courseRepository;
     private PasswordEncoder passwordEncoder;
+    private PasswordResetTokenService tokenService;
     private StudentImportService service;
 
     @BeforeEach
@@ -52,6 +54,7 @@ class StudentImportServiceTest {
         enrollmentRepository = Mockito.mock(EnrollmentRepository.class);
         courseRepository = Mockito.mock(CourseRepository.class);
         passwordEncoder = new BCryptPasswordEncoder();
+        tokenService = Mockito.mock(PasswordResetTokenService.class);
 
         // Default: owned course, nothing exists yet, nothing enrolled.
         when(courseRepository.findByIdAndTeacherId(COURSE_ID, TEACHER_ID))
@@ -62,9 +65,14 @@ class StudentImportServiceTest {
         when(enrollmentRepository.existsByCourseIdAndStudentId(any(), any())).thenReturn(false);
         // save returns the same entity
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+        // Each newly created student gets a one-time set-password token (no plaintext).
+        when(tokenService.issueFor(any())).thenAnswer(inv ->
+                new PasswordResetToken(inv.getArgument(0), "tok-" + inv.getArgument(0), java.time.Instant.now().plusSeconds(3600)));
+        when(tokenService.setPasswordUrl(anyString()))
+                .thenAnswer(inv -> "http://localhost:8080/set-password?token=" + inv.getArgument(0));
 
         StudentRowImporter rowImporter = new StudentRowImporter(
-                userRepository, enrollmentRepository, passwordEncoder, new PasswordGenerator());
+                userRepository, enrollmentRepository, passwordEncoder, tokenService);
         service = new StudentImportService(rowImporter, courseRepository, new StudentCsvParser());
     }
 
@@ -95,13 +103,12 @@ class StudentImportServiceTest {
         for (User u : saved.getAllValues()) {
             assertEquals(UserRole.STUDENT, u.getRole());
             assertEquals(UserStatus.ACTIVE, u.getStatus());
-            // Hash of the generated password verifies against the plaintext credential.
         }
-        // Each credential's plaintext verifies against the stored hash for the same login.
+        // Each credential carries a set-password link, never a plaintext password (GDPR, C3).
         for (var cred : result.credentials()) {
-            User u = saved.getAllValues().stream()
+            saved.getAllValues().stream()
                     .filter(x -> x.getUsername().equals(cred.login())).findFirst().orElseThrow();
-            assertTrue(passwordEncoder.matches(cred.password(), u.getPasswordHash()));
+            assertTrue(cred.setPasswordUrl().contains("/set-password?token="));
         }
         verify(enrollmentRepository, Mockito.times(2)).save(any(Enrollment.class));
     }
