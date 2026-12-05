@@ -9,7 +9,7 @@ from operations.handlers.groups import slugify
 from operations.shell import run_sudo
 
 FILE_PERMISSION = {
-	"COURSE_GROUP_ONLY": "2770", 
+	"COURSE_GROUP_READ_ONLY": "2750",
 }
 
 
@@ -87,7 +87,7 @@ class CourseDirectoryManager:
 	@staticmethod
 	def _secure(path: Path, group_name: str, sudo_password: str) -> None:
 		run_sudo([CHOWN, f"root:{group_name}", str(path)], sudo_password)
-		run_sudo([CHMOD, FILE_PERMISSION["COURSE_GROUP_ONLY"], str(path)], sudo_password)
+		run_sudo([CHMOD, FILE_PERMISSION["COURSE_GROUP_READ_ONLY"], str(path)], sudo_password)
 
 	@staticmethod
 	def _rmdir_if_empty(year_dir: Path, sudo_password: str) -> None:
