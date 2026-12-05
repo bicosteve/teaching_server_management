@@ -69,7 +69,9 @@ class TeacherCredentialsDownloadControllerTest {
 
 	@Test
 	void streamsCredentialsCsvAsAttachmentWhenPresent() throws Exception {
-		byte[] csv = "login,password\naanderson,Abc123xyz789\n".getBytes(StandardCharsets.UTF_8);
+		// The CSV carries set-password links, never plaintext passwords (PR #18 C3).
+		byte[] csv = ("login,set_password_url\naanderson,"
+				+ "http://localhost:8080/set-password?token=abc123\n").getBytes(StandardCharsets.UTF_8);
 		when(teacherStudentBean.isHasCredentials()).thenReturn(true);
 		when(teacherStudentBean.buildCredentialsCsv()).thenReturn(csv);
 

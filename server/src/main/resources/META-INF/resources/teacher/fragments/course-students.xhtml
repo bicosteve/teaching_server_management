@@ -53,9 +53,10 @@
                 <span class="text-sm font-normal">#{row.rowNumber()}</span>
             </p:column>
             <p:column headerText="#{msg['f1.import.col.outcome']}" style="width:20%">
-                <p:tag value="#{row.outcome()}"
+                <p:tag value="#{msg['f1.import.outcome.'.concat(row.outcome().name())]}"
                        severity="#{row.outcome().name() eq 'ERROR' ? 'danger'
-                                   : (row.outcome().name() eq 'ALREADY_ENROLLED' ? 'info' : 'success')}"/>
+                                   : (row.outcome().name() eq 'PENDING' ? 'warning'
+                                   : (row.outcome().name() eq 'ALREADY_ENROLLED' ? 'info' : 'success'))}"/>
             </p:column>
             <p:column headerText="#{msg['f1.import.col.message']}" style="width:50%">
                 <span class="block overflow-hidden white-space-nowrap text-overflow-ellipsis text-sm font-normal text-color-secondary"

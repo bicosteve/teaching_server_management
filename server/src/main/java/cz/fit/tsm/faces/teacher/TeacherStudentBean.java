@@ -28,11 +28,12 @@ import cz.fit.tsm.service.csv.CsvFormatException;
 import jakarta.inject.Named;
 
 /**
- * Backs the teacher's "Manage Students" view: accepts a CSV upload, runs the
- * import for the selected course, and holds the result plus the one-time
- * generated credentials so the teacher can download them (re-downloadable for
- * the session). The credentials are never persisted and are cleared on the next
- * upload.
+ * Backs the teacher's "Manage Students" view: accepts a CSV upload, which
+ * validates the rows and enqueues an admin-approval request for the selected
+ * course (PR #18 C1) — no users are created here. Holds the upload preview plus
+ * the set-password links from the most recent approved import so the teacher can
+ * download them (re-downloadable for the session). The download carries
+ * {@code login,set_password_url} links, never plaintext passwords (PR #18 C3).
  */
 @Named
 @Component
@@ -96,21 +97,27 @@ public class TeacherStudentBean implements Serializable {
 		if (result == null) {
 			return "";
 		}
-		return Messages.get("f1.import.summaryCounts")
-				.replace("{0}", Integer.toString(result.created()))
-				.replace("{1}", Integer.toString(result.updated()))
-				.replace("{2}", Integer.toString(result.alreadyEnrolled()))
-				.replace("{3}", Integer.toString(result.errors()));
+		// The upload produces a preview: valid rows are queued for approval
+		// (pending) and invalid rows are errors. No users are created yet.
+		return Messages.get("f1.import.previewCounts")
+				.replace("{0}", Integer.toString(result.pending()))
+				.replace("{1}", Integer.toString(result.errors()));
 	}
 
 	public boolean isHasCredentials() {
 		return !credentials.isEmpty();
 	}
 
+	/** Test seam: seeds the held set-password credentials for the download. */
+	void setCredentialsForTest(List<IssuedCredential> credentials) {
+		this.credentials = new ArrayList<>(credentials);
+	}
+
 	/**
-	 * Builds the credentials CSV ({@code login,password}) on demand from the
-	 * held list. Rebuilt each call so the download works repeatedly within the
-	 * session. Streamed to the teacher by
+	 * Builds the credentials CSV ({@code login,set_password_url}) on demand from
+	 * the held list — set-password links, never passwords (PR #18 C3). With no new
+	 * students the CSV is header-only (no error). Rebuilt each call so the download
+	 * works repeatedly within the session. Streamed to the teacher by
 	 * {@link cz.fit.tsm.controller.teacher.TeacherCredentialsDownloadController}
 	 * (a dedicated GET endpoint) rather than JSF {@code p:fileDownload}, which is
 	 * unreliable inside the AJAX-updated fragment.
