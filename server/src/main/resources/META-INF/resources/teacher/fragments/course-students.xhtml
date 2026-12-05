@@ -8,17 +8,31 @@
     </ui:include>
 
     <p:card styleClass="mb-3">
+        <div class="flex align-items-center justify-content-between gap-2 flex-wrap">
+            <span class="text-sm font-normal text-color-secondary">#{msg['f1.import.uploadHint']}</span>
+            <p:commandButton value="#{msg['f1.import.upload']}" icon="pi pi-upload"
+                             styleClass="ui-button-sm"
+                             process="@this" update="studentImportDialog"
+                             oncomplete="PF('studentImportDialogWv').show()"/>
+        </div>
+    </p:card>
+
+    <p:dialog id="studentImportDialog" widgetVar="studentImportDialogWv"
+              header="#{msg['f1.import.upload']}" modal="true" resizable="false"
+              draggable="false" closeOnEscape="true" width="480"
+              styleClass="student-import-dialog">
         <h:form id="studentImportForm" enctype="multipart/form-data">
-            <div class="flex flex-column gap-2">
+            <div class="flex flex-column gap-3">
                 <span class="text-sm font-normal text-color-secondary">#{msg['f1.import.uploadHint']}</span>
                 <p:fileUpload mode="advanced" auto="true" skinSimple="true"
-                              label="#{msg['f1.import.upload']}"
+                              label="#{msg['f1.import.chooseFile']}"
                               allowTypes="/(\.|\/)(csv)$/" accept=".csv"
                               listener="#{teacherStudentBean.handleUpload}"
+                              oncomplete="PF('studentImportDialogWv').hide()"
                               update=":appShell:appContent"/>
             </div>
         </h:form>
-    </p:card>
+    </p:dialog>
 
     <p:card rendered="#{teacherStudentBean.hasResult}">
         <div class="flex align-items-center justify-content-between gap-2 flex-wrap mb-3">
