@@ -47,7 +47,7 @@ public class TeacherStudentController {
 				courseId, file.getOriginalFilename(), file.getSize());
 
 		try (InputStream in = file.getInputStream()) {
-			return studentImportService.importStudents(courseId, principal.getId(), in).response();
+			return studentImportService.requestImport(courseId, principal.getId(), in);
 		}
 		catch (IOException ex) {
 			throw new UncheckedIOException("Failed to read uploaded CSV", ex);

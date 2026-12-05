@@ -34,12 +34,12 @@ import cz.fit.tsm.security.SecurityConfig;
 import cz.fit.tsm.security.UserPrincipal;
 import cz.fit.tsm.service.JwtService;
 import cz.fit.tsm.service.StudentImportService;
-import cz.fit.tsm.service.StudentImportService.ImportResult;
 
 /**
  * Verifies the REST parallel surface for student CSV import. The endpoint
- * returns the import <em>result</em> (counts + per-row outcomes) and never the
- * generated credentials — those are a browser/session concern only.
+ * enqueues an approval request and returns the import <em>preview</em> (counts +
+ * per-row outcomes) and never any credential — those are a browser/session
+ * concern only, delivered as set-password links after approval.
  */
 @WebMvcTest(TeacherStudentController.class)
 // Import the real security rules so authorization (/api/teacher/** -> TEACHER)
@@ -74,10 +74,10 @@ class TeacherStudentControllerTest {
 	void importReturnsResultForOwner() throws Exception {
 		UUID courseId = UUID.randomUUID();
 		StudentImportResultResponse response = StudentImportResultResponse.from(List.of(
-				new StudentImportRowOutcome(1, ImportOutcome.CREATED, "f1.import.row.created", "aanderson"),
+				new StudentImportRowOutcome(1, ImportOutcome.PENDING, "f1.import.row.pending", "aanderson"),
 				new StudentImportRowOutcome(2, ImportOutcome.ERROR, "f1.import.row.invalidEmail", null)));
-		when(studentImportService.importStudents(eq(courseId), any(), any(InputStream.class)))
-				.thenReturn(new ImportResult(response, List.of()));
+		when(studentImportService.requestImport(eq(courseId), any(), any(InputStream.class)))
+				.thenReturn(response);
 
 		MockMultipartFile file = new MockMultipartFile("file", "students.csv", "text/csv",
 				"first_name,last_name,email,login\nAlice,Anderson,alice@example.com,aanderson\n"
@@ -89,7 +89,7 @@ class TeacherStudentControllerTest {
 		mockMvc.perform(multipart("/api/teacher/courses/{courseId}/students/import", courseId).file(file)
 				.with(user(principal(UserRole.TEACHER))))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.created").value(1))
+				.andExpect(jsonPath("$.pending").value(1))
 				.andExpect(jsonPath("$.errors").value(1))
 				.andExpect(jsonPath("$.rows[0].login").value("aanderson"))
 				// credentials must never appear in the REST response

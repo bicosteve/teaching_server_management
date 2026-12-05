@@ -1,0 +1,142 @@
+package cz.fit.tsm.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+import cz.fit.tsm.dto.ImportOutcome;
+import cz.fit.tsm.model.PasswordResetToken;
+import cz.fit.tsm.model.ServerOperation;
+import cz.fit.tsm.model.ServerOperationStatus;
+import cz.fit.tsm.model.ServerOperationType;
+import cz.fit.tsm.model.User;
+import cz.fit.tsm.model.UserRole;
+import cz.fit.tsm.model.UserStatus;
+import cz.fit.tsm.repository.CourseRepository;
+import cz.fit.tsm.repository.EnrollmentRepository;
+import cz.fit.tsm.repository.ServerOperationCourseRepository;
+import cz.fit.tsm.repository.ServerOperationRepository;
+import cz.fit.tsm.repository.UserRepository;
+import cz.fit.tsm.service.csv.ParsedStudentCsv;
+import cz.fit.tsm.service.csv.ParsedStudentRow;
+import cz.fit.tsm.service.csv.StudentCsvParser;
+
+/**
+ * Tests the approval (execute) side of {@link StudentImportService}: decoding a
+ * PENDING operation's payload and creating the users at approval time. One
+ * failing row never rolls back the batch — the good rows still import.
+ */
+class StudentImportApprovalTest {
+
+	private static final UUID COURSE_ID = UUID.randomUUID();
+
+	private UserRepository userRepository;
+	private EnrollmentRepository enrollmentRepository;
+	private ServerOperationCourseRepository operationCourseRepository;
+	private PasswordEncoder passwordEncoder;
+	private PasswordResetTokenService tokenService;
+	private StudentImportService service;
+
+	@BeforeEach
+	void setUp() {
+		userRepository = Mockito.mock(UserRepository.class);
+		enrollmentRepository = Mockito.mock(EnrollmentRepository.class);
+		operationCourseRepository = Mockito.mock(ServerOperationCourseRepository.class);
+		passwordEncoder = new BCryptPasswordEncoder();
+		tokenService = Mockito.mock(PasswordResetTokenService.class);
+
+		when(userRepository.findByEmail(anyString())).thenReturn(Optional.empty());
+		when(userRepository.findByUsernameIgnoreCase(anyString())).thenReturn(Optional.empty());
+		when(enrollmentRepository.existsByCourseIdAndStudentId(any(), any())).thenReturn(false);
+		when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(tokenService.issueFor(any())).thenAnswer(inv ->
+				new PasswordResetToken(inv.getArgument(0), "tok-" + inv.getArgument(0),
+						java.time.Instant.now().plusSeconds(3600)));
+		when(tokenService.setPasswordUrl(anyString()))
+				.thenAnswer(inv -> "http://localhost:8080/set-password?token=" + inv.getArgument(0));
+
+		StudentRowImporter rowImporter = new StudentRowImporter(
+				userRepository, enrollmentRepository, passwordEncoder, tokenService);
+		service = new StudentImportService(rowImporter, Mockito.mock(CourseRepository.class),
+				new StudentCsvParser(), Mockito.mock(ServerOperationRepository.class), operationCourseRepository);
+	}
+
+	private ServerOperation pendingImportOp(ParsedStudentCsv parsed) {
+		Map<String, Object> payload = StudentImportPayload.encode(parsed);
+		return new ServerOperation(ServerOperationType.IMPORT_STUDENTS, payload,
+				ServerOperationStatus.APPROVED, UUID.randomUUID());
+	}
+
+	private static User existing(String email, String username) {
+		return new User("Old", "Name", email, "$2a$10$oldhasholdhasholdhasholdhasholdhasholdhasholdha",
+				UserRole.STUDENT, username, UserStatus.ACTIVE);
+	}
+
+	@Test
+	void executeApproved_createsUsersAndIssuesLinks() {
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+				new ParsedStudentRow(1, "Ann", "Lee", "ann@x.com", "ann"),
+				new ParsedStudentRow(2, "Bo", "Ng", "bo@x.com", "bo")), List.of());
+
+		StudentImportService.ImportExecutionResult result =
+				service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+
+		assertEquals(2, result.response().created());
+		assertEquals(2, result.credentials().size());
+		verify(userRepository, Mockito.times(2)).save(any(User.class));
+		for (var cred : result.credentials()) {
+			assertTrue(cred.setPasswordUrl().contains("/set-password?token="));
+		}
+	}
+
+	@Test
+	void executeApproved_rowConflict_partialSucceeds() {
+		// Review Focus: one login is now taken by a DIFFERENT user between upload
+		// and approval. That row errors; the other still imports; batch not rolled back.
+		when(userRepository.findByUsernameIgnoreCase("taken"))
+				.thenReturn(Optional.of(existing("other@x.com", "Taken")));
+
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+				new ParsedStudentRow(1, "Ann", "Lee", "ann@x.com", "taken"),
+				new ParsedStudentRow(2, "Bo", "Ng", "bo@x.com", "bo")), List.of());
+
+		StudentImportService.ImportExecutionResult result =
+				service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+
+		assertEquals(1, result.response().created());
+		assertEquals(1, result.response().errors());
+		assertEquals(ImportOutcome.ERROR, result.response().rows().stream()
+				.filter(r -> r.rowNumber() == 1).findFirst().orElseThrow().outcome());
+		assertEquals(1, result.credentials().size());
+	}
+
+	@Test
+	void executeApproved_reportsEnrolledForExistingUser() {
+		when(userRepository.findByEmail("sam@x.com")).thenReturn(Optional.of(existing("sam@x.com", "oldlogin")));
+
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+				new ParsedStudentRow(1, "Sam", "Student", "sam@x.com", "newlogin")), List.of());
+
+		StudentImportService.ImportExecutionResult result =
+				service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+
+		assertEquals(0, result.response().created());
+		assertEquals(1, result.response().updated());
+		assertEquals(0, result.credentials().size());
+	}
+}

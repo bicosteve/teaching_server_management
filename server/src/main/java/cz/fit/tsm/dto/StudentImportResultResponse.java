@@ -4,33 +4,41 @@ import java.util.List;
 
 /**
  * Summary of a student CSV import: the counts by outcome and the per-row
- * outcomes. Deliberately carries no plaintext passwords — those live only in
- * the session-held credentials file (Task 5).
+ * outcomes. Deliberately carries no plaintext passwords — new students receive
+ * a one-time set-password link instead (PR #18 C3).
+ *
+ * <p>Used both as an upload PREVIEW (valid rows counted as {@code pending},
+ * awaiting admin approval) and as the EXECUTION result after approval (rows
+ * counted as {@code created}/{@code updated}/etc.).
  */
 public record StudentImportResultResponse(
-        int created,
-        int updated,
-        int alreadyEnrolled,
-        int errors,
-        List<StudentImportRowOutcome> rows) {
+    int created,
+    int updated,
+    int alreadyEnrolled,
+    int pending,
+    int errors,
+    List<StudentImportRowOutcome> rows) {
 
     /**
      * Builds the response from the per-row outcomes, deriving the counts.
-     * {@code updated} counts both UPDATED_ENROLLED and UPDATED_ALREADY_ENROLLED.
+     * {@code updated} counts both UPDATED_ENROLLED and UPDATED_ALREADY_ENROLLED;
+     * {@code pending} counts rows validated but not yet applied (upload preview).
      */
     public static StudentImportResultResponse from(List<StudentImportRowOutcome> rows) {
         int created = 0;
         int updated = 0;
         int alreadyEnrolled = 0;
+        int pending = 0;
         int errors = 0;
         for (StudentImportRowOutcome row : rows) {
             switch (row.outcome()) {
                 case CREATED -> created++;
                 case UPDATED_ENROLLED, UPDATED_ALREADY_ENROLLED -> updated++;
                 case ALREADY_ENROLLED -> alreadyEnrolled++;
+                case PENDING -> pending++;
                 case ERROR -> errors++;
             }
         }
-        return new StudentImportResultResponse(created, updated, alreadyEnrolled, errors, List.copyOf(rows));
+        return new StudentImportResultResponse(created, updated, alreadyEnrolled, pending, errors, List.copyOf(rows));
     }
 }

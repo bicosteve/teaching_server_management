@@ -12,6 +12,8 @@ public enum ImportOutcome {
     UPDATED_ALREADY_ENROLLED,
     /** User already present and already enrolled; no change. */
     ALREADY_ENROLLED,
+    /** Row validated and queued, awaiting admin approval before it is applied. */
+    PENDING,
     /** Row rejected (validation failure or a conflict such as a taken login). */
     ERROR
 }

@@ -24,7 +24,6 @@ import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.faces.common.Messages;
 import cz.fit.tsm.service.StudentImportService;
-import cz.fit.tsm.service.StudentImportService.ImportResult;
 import cz.fit.tsm.service.csv.CsvFormatException;
 import jakarta.inject.Named;
 
@@ -69,10 +68,9 @@ public class TeacherStudentBean implements Serializable {
 		this.credentials = new ArrayList<>();
 
 		try (InputStream in = event.getFile().getInputStream()) {
-			ImportResult imported = studentImportService.importStudents(course.id(), user.id(), in);
-			this.result = imported.response();
-			this.credentials = new ArrayList<>(imported.credentials());
-			Messages.info(Messages.get("f1.import.done"));
+			this.result = studentImportService.requestImport(course.id(), user.id(), in);
+			this.credentials = new ArrayList<>(studentImportService.credentialsFor(course.id(), user.id()));
+			Messages.info(Messages.get("f1.import.requested"));
 		}
 		catch (CsvFormatException ex) {
 			Messages.errorKey("f1.import.badHeader");
