@@ -153,6 +153,24 @@ class StudentRowImporterTest {
 	}
 
 	@Test
+	void updateChangingEmailToAnotherStudents_isError() {
+		// Continuing student A100 is re-imported with an email that now belongs to a
+		// DIFFERENT student. Email stays UNIQUE, so writing it would violate the index:
+		// report emailTaken rather than let the constraint blow up (spec §6).
+		UUID id = UUID.randomUUID();
+		User existing = persisted(id, "A100", "sam@x.com", "sam");
+		when(userRepository.findByAdmissionNumber("A100")).thenReturn(Optional.of(existing));
+		when(userRepository.findByEmail("dup@x.com"))
+				.thenReturn(Optional.of(persisted(UUID.randomUUID(), "A200", "dup@x.com", "other")));
+
+		var result = importer.importRow(COURSE_ID, row(1, "A100", "dup@x.com", "sam"));
+
+		assertEquals(ImportOutcome.ERROR, result.outcome().outcome());
+		assertEquals("f1.import.row.emailTaken", result.outcome().messageKey());
+		verify(userRepository, never()).save(any(User.class));
+	}
+
+	@Test
 	void loginTakenByDifferentUser_isError() {
 		// The derived login is already held by a DIFFERENT user (by id) — error.
 		when(userRepository.findByAdmissionNumber("A100")).thenReturn(Optional.empty());

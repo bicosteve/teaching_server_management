@@ -83,19 +83,25 @@ public class StudentRowImporter {
                     null);
         }
 
-        if (existing.isPresent()) {
-            return updateExisting(courseId, row, existing.get());
-        }
-
-        // New admission_number. Email stays UNIQUE, so if this email already belongs
-        // to a DIFFERENT student the insert would violate the unique index. Report it
-        // as an error row instead of letting the constraint blow up the transaction.
+        // Email stays UNIQUE, so the row's email must be free or already held by
+        // this same student (matched by admission_number). This guard runs for BOTH
+        // paths: a new admission_number whose email is taken would violate the unique
+        // index on insert, and a continuing student re-imported with a DIFFERENT
+        // student's email would violate it on update (spec §6). "Same student" is
+        // compared by persisted id. Report emailTaken instead of letting the DB
+        // constraint blow up the transaction.
         Optional<User> emailHolder = userRepository.findByEmail(row.email());
-        if (emailHolder.isPresent()) {
+        boolean emailHeldByDifferentUser = emailHolder.isPresent()
+                && !(existing.isPresent() && emailHolder.get().getId().equals(existing.get().getId()));
+        if (emailHeldByDifferentUser) {
             return new ImportRowResult(
                     new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.ERROR, "f1.import.row.emailTaken",
                             row.login()),
                     null);
+        }
+
+        if (existing.isPresent()) {
+            return updateExisting(courseId, row, existing.get());
         }
         return createNew(courseId, row);
     }
@@ -116,7 +122,8 @@ public class StudentRowImporter {
     }
 
     private ImportRowResult updateExisting(UUID courseId, ParsedStudentRow row, User user) {
-        // Login-conflict is already checked in importRow (covers both paths).
+        // Login- and email-conflict are already checked in importRow (both paths),
+        // so the email written here is guaranteed free or this student's own.
         user.updateProfile(row.firstName(), row.lastName(), row.login(), row.email(), row.sinceWhen());
         user.activate();
         userRepository.save(user);

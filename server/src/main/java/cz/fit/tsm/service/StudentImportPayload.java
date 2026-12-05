@@ -1,6 +1,7 @@
 package cz.fit.tsm.service;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -33,7 +34,9 @@ public final class StudentImportPayload {
 		for (ParsedStudentRow row : parsed.validRows()) {
 			// Positional, admission_number and since_when included so an approved
 			// import keeps its identity key and year across the jsonb round-trip.
-			rows.add(List.of(row.rowNumber(), row.firstName(), row.lastName(), row.admissionNumber(),
+			// Arrays.asList (not List.of) so a null field never NPEs the encode; the
+			// decode side is already null-tolerant (stringAt).
+			rows.add(Arrays.asList(row.rowNumber(), row.firstName(), row.lastName(), row.admissionNumber(),
 					row.email(), row.login(), row.sinceWhen()));
 		}
 		List<Object> errors = new ArrayList<>();
