@@ -1,0 +1,32 @@
+
+# Projects (teacher, Manage Projects page)
+project.list.hint=Assignments students work on during this course.
+project.create=New project
+project.createTitle=New project
+project.editTitle=Edit project
+project.edit=Edit project
+project.remove=Remove
+project.save=Save
+project.cancel=Cancel
+project.actions=Actions
+project.name=Name
+project.name.required=Please enter a project name
+project.type=Type
+project.type.INDIVIDUAL=Individual
+project.type.TEAM=Team
+project.deadline=Deadline
+project.deadline.none=No deadline
+project.description=Description
+project.status=Status
+project.status.PENDING=Saved, waiting for admin review
+project.status.APPROVED=Approved; waiting to sync to the teaching server
+project.status.REJECTED=Rejected by admin
+project.status.SYNCED=Synced with the teaching server
+project.status.FAILED=Sync with the teaching server failed
+project.removeConfirmHeader=Remove project
+project.removeConfirm=Remove this project? This cannot be undone.
+project.removed=Project removed
+project.saveFailed=Could not save the project
+project.removeFailed=Could not remove the project
+project.notFound=Project not found
+project.forbidden=You can only manage projects of your own courses
