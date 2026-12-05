@@ -111,4 +111,13 @@ public class User {
 	public void activate() {
 		this.status = UserStatus.ACTIVE;
 	}
+
+	/**
+	 * Replaces the stored password hash. Used when a student sets their own
+	 * password via a one-time set-password token (PR #18 C3); the caller is
+	 * responsible for passing an already-encoded (BCrypt) hash.
+	 */
+	public void setPasswordHash(String passwordHash) {
+		this.passwordHash = passwordHash;
+	}
 }
