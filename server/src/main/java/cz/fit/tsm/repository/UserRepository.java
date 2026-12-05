@@ -21,4 +21,10 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 	Optional<User> findByEmail(String email);
 
 	Optional<User> findByUsernameOrEmail(String username, String email);
+
+	/**
+	 * Admission-number lookup. This is the student import's identity key (C4):
+	 * a row matches an existing student by {@code admission_number}, not email.
+	 */
+	Optional<User> findByAdmissionNumber(String admissionNumber);
 }
