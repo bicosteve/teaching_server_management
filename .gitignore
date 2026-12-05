@@ -57,3 +57,7 @@ build/
 ### DevTools ###
 .reloadtrigger
 **/target/**/.reloadtrigger
+
+### Internal planning / agent artifacts ###
+docs/
+.superpowers/
