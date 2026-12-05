@@ -90,8 +90,8 @@ class StudentImportApprovalTest {
 	@Test
 	void executeApproved_createsUsersAndIssuesLinks() {
 		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
-				new ParsedStudentRow(1, "Ann", "Lee", "ann@x.com", "ann"),
-				new ParsedStudentRow(2, "Bo", "Ng", "bo@x.com", "bo")), List.of());
+				new ParsedStudentRow(1, "Ann", "Lee", "A100", "ann@x.com", "ann", "2024"),
+				new ParsedStudentRow(2, "Bo", "Ng", "A101", "bo@x.com", "bo", "2024")), List.of());
 
 		StudentImportService.ImportExecutionResult result =
 				service.executeApproved(COURSE_ID, pendingImportOp(parsed));
@@ -112,8 +112,8 @@ class StudentImportApprovalTest {
 				.thenReturn(Optional.of(existing("other@x.com", "Taken")));
 
 		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
-				new ParsedStudentRow(1, "Ann", "Lee", "ann@x.com", "taken"),
-				new ParsedStudentRow(2, "Bo", "Ng", "bo@x.com", "bo")), List.of());
+				new ParsedStudentRow(1, "Ann", "Lee", "A100", "ann@x.com", "taken", "2024"),
+				new ParsedStudentRow(2, "Bo", "Ng", "A101", "bo@x.com", "bo", "2024")), List.of());
 
 		StudentImportService.ImportExecutionResult result =
 				service.executeApproved(COURSE_ID, pendingImportOp(parsed));
@@ -130,7 +130,7 @@ class StudentImportApprovalTest {
 		when(userRepository.findByEmail("sam@x.com")).thenReturn(Optional.of(existing("sam@x.com", "oldlogin")));
 
 		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
-				new ParsedStudentRow(1, "Sam", "Student", "sam@x.com", "newlogin")), List.of());
+				new ParsedStudentRow(1, "Sam", "Student", "A100", "sam@x.com", "newlogin", "2024")), List.of());
 
 		StudentImportService.ImportExecutionResult result =
 				service.executeApproved(COURSE_ID, pendingImportOp(parsed));

@@ -84,9 +84,9 @@ class StudentImportServiceTest {
 	@Test
 	void requestImport_createsPendingOp_noUsers() {
 		String file = """
-				first_name,last_name,email,login
-				Sam,Student,sam@example.com,sstudent
-				Pat,Pupil,pat@example.com,ppupil
+				first_name,last_name,admission_number,school_email,since_when
+				Sam,Student,A100,sam@example.com,2024
+				Pat,Pupil,A101,pat@example.com,2023
 				""";
 
 		StudentImportResultResponse preview = service.requestImport(COURSE_ID, TEACHER_ID, csv(file));
@@ -110,9 +110,9 @@ class StudentImportServiceTest {
 	@Test
 	void requestImport_reportsParseErrorsInPreview() {
 		String file = """
-				first_name,last_name,email,login
-				Sam,Student,not-an-email,sstudent
-				Pat,Pupil,pat@example.com,ppupil
+				first_name,last_name,admission_number,school_email,since_when
+				Sam,Student,A100,not-an-email,2024
+				Pat,Pupil,A101,pat@example.com,2023
 				""";
 
 		StudentImportResultResponse preview = service.requestImport(COURSE_ID, TEACHER_ID, csv(file));
@@ -127,8 +127,8 @@ class StudentImportServiceTest {
 		when(courseRepository.findByIdAndTeacherId(COURSE_ID, TEACHER_ID)).thenReturn(Optional.empty());
 
 		String file = """
-				first_name,last_name,email,login
-				Sam,Student,sam@example.com,sstudent
+				first_name,last_name,admission_number,school_email,since_when
+				Sam,Student,A100,sam@example.com,2024
 				""";
 
 		ResponseStatusException ex = assertThrows404(() -> service.requestImport(COURSE_ID, TEACHER_ID, csv(file)));

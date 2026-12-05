@@ -80,7 +80,8 @@ class TeacherStudentControllerTest {
 				.thenReturn(response);
 
 		MockMultipartFile file = new MockMultipartFile("file", "students.csv", "text/csv",
-				"first_name,last_name,email,login\nAlice,Anderson,alice@example.com,aanderson\n"
+				("first_name,last_name,admission_number,school_email,since_when\n"
+						+ "Alice,Anderson,A100,alice@example.com,2024\n")
 						.getBytes(StandardCharsets.UTF_8));
 
 		// A real UserPrincipal so @AuthenticationPrincipal binds (role from the
@@ -101,7 +102,8 @@ class TeacherStudentControllerTest {
 	void importRequiresTeacherRole() throws Exception {
 		UUID courseId = UUID.randomUUID();
 		MockMultipartFile file = new MockMultipartFile("file", "students.csv", "text/csv",
-				"first_name,last_name,email,login\n".getBytes(StandardCharsets.UTF_8));
+				"first_name,last_name,admission_number,school_email,since_when\n"
+						.getBytes(StandardCharsets.UTF_8));
 
 		// A STUDENT principal: the 403 comes from the /api/teacher/** ->
 		// hasRole("TEACHER") authorization rule.

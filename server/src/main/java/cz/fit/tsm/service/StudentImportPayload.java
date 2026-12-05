@@ -31,7 +31,10 @@ public final class StudentImportPayload {
 	public static Map<String, Object> encode(ParsedStudentCsv parsed) {
 		List<Object> rows = new ArrayList<>();
 		for (ParsedStudentRow row : parsed.validRows()) {
-			rows.add(List.of(row.rowNumber(), row.firstName(), row.lastName(), row.email(), row.login()));
+			// Positional, admission_number and since_when included so an approved
+			// import keeps its identity key and year across the jsonb round-trip.
+			rows.add(List.of(row.rowNumber(), row.firstName(), row.lastName(), row.admissionNumber(),
+					row.email(), row.login(), row.sinceWhen()));
 		}
 		List<Object> errors = new ArrayList<>();
 		for (RowError error : parsed.errors()) {
@@ -48,7 +51,9 @@ public final class StudentImportPayload {
 					stringAt(row, 1),
 					stringAt(row, 2),
 					stringAt(row, 3),
-					stringAt(row, 4)));
+					stringAt(row, 4),
+					stringAt(row, 5),
+					stringAt(row, 6)));
 		}
 		return result;
 	}
