@@ -43,6 +43,12 @@ public class User {
 	@Column(nullable = false)
 	private UserStatus status;
 
+	@Column(name = "admission_number")
+	private String admissionNumber;
+
+	@Column(name = "since_when")
+	private String sinceWhen;
+
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
 
@@ -51,6 +57,11 @@ public class User {
 
 	public User(String firstName, String lastName, String email, String passwordHash, UserRole role,
 			String username, UserStatus status) {
+		this(firstName, lastName, email, passwordHash, role, username, status, null, null);
+	}
+
+	public User(String firstName, String lastName, String email, String passwordHash, UserRole role,
+			String username, UserStatus status, String admissionNumber, String sinceWhen) {
 		this.firstName = firstName;
 		this.lastName = lastName;
 		this.email = email;
@@ -58,6 +69,8 @@ public class User {
 		this.role = role;
 		this.username = username;
 		this.status = status;
+		this.admissionNumber = admissionNumber;
+		this.sinceWhen = sinceWhen;
 		this.createdAt = Instant.now();
 	}
 
@@ -97,14 +110,30 @@ public class User {
 		return createdAt;
 	}
 
+	public String getAdmissionNumber() {
+		return admissionNumber;
+	}
+
+	public String getSinceWhen() {
+		return sinceWhen;
+	}
+
 	/**
 	 * Updates the editable profile fields during a student CSV re-import.
-	 * Does not touch email (the identity key), password, or role.
 	 */
-	public void updateProfile(String firstName, String lastName, String username) {
+	public void updateProfile(String firstName, String lastName, String username, String email, String sinceWhen) {
 		this.firstName = firstName;
 		this.lastName = lastName;
 		this.username = username;
+		this.email = email;
+		this.sinceWhen = sinceWhen;
+	}
+
+	/**
+	 * Overload that preserves current email and sinceWhen values.
+	 */
+	public void updateProfile(String firstName, String lastName, String username) {
+		updateProfile(firstName, lastName, username, this.email, this.sinceWhen);
 	}
 
 	/** Marks the user ACTIVE, e.g. when an inactive student is re-imported. */
