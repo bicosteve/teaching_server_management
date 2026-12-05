@@ -58,6 +58,7 @@ class StudentImportServiceTest {
                 .thenReturn(Optional.of(new Course(TEACHER_ID, "OS", null, "2026", null)));
         when(userRepository.findByEmail(anyString())).thenReturn(Optional.empty());
         when(userRepository.findByUsername(anyString())).thenReturn(Optional.empty());
+        when(userRepository.findByUsernameIgnoreCase(anyString())).thenReturn(Optional.empty());
         when(enrollmentRepository.existsByCourseIdAndStudentId(any(), any())).thenReturn(false);
         // save returns the same entity
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -166,7 +167,7 @@ class StudentImportServiceTest {
         User current = existing("Sam", "Student", "sam@example.com", "oldlogin", UserStatus.ACTIVE);
         User otherOwner = existing("Other", "Person", "other@example.com", "taken", UserStatus.ACTIVE);
         when(userRepository.findByEmail("sam@example.com")).thenReturn(Optional.of(current));
-        when(userRepository.findByUsername("taken")).thenReturn(Optional.of(otherOwner));
+        when(userRepository.findByUsernameIgnoreCase("taken")).thenReturn(Optional.of(otherOwner));
 
         String file = """
                 first_name,last_name,email,login
@@ -209,6 +210,53 @@ class StudentImportServiceTest {
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> service.importStudents(COURSE_ID, TEACHER_ID, csv(file)));
         assertEquals(404, ex.getStatusCode().value());
+    }
+
+    @Test
+    void loginTakenByDifferentUserOnNewEmailIsRowError() {
+        // New email (would be created), but the login is already held by a DIFFERENT
+        // user (case-insensitively). Must be reported as taken and NOT created, so a
+        // case-only variant never slips past the case-sensitive username index.
+        User otherOwner = existing("Other", "Person", "other@example.com", "Taken", UserStatus.ACTIVE);
+        when(userRepository.findByEmail("new@example.com")).thenReturn(Optional.empty());
+        when(userRepository.findByUsernameIgnoreCase("taken")).thenReturn(Optional.of(otherOwner));
+
+        String file = """
+                first_name,last_name,email,login
+                New,Person,new@example.com,taken
+                """;
+
+        StudentImportService.ImportResult result = service.importStudents(COURSE_ID, TEACHER_ID, csv(file));
+
+        assertEquals(0, result.response().created());
+        assertEquals(1, result.response().errors());
+        assertEquals("f1.import.row.loginTaken", result.response().rows().get(0).messageKey());
+        verify(userRepository, never()).save(any(User.class));
+        verify(enrollmentRepository, never()).save(any(Enrollment.class));
+    }
+
+    @Test
+    void loginCollisionIsCaseInsensitive() {
+        // Import logins are always lowercase (regex), but a username created by
+        // another path may be mixed-case. A login that differs only by case from an
+        // existing *different* user must still be reported as taken, so the two never
+        // collide on a case-insensitive consumer (e.g. useradd).
+        User current = existing("Sam", "Student", "sam@example.com", "oldlogin", UserStatus.ACTIVE);
+        User otherOwner = existing("Other", "Person", "other@example.com", "Taken", UserStatus.ACTIVE);
+        when(userRepository.findByEmail("sam@example.com")).thenReturn(Optional.of(current));
+        when(userRepository.findByUsernameIgnoreCase("taken")).thenReturn(Optional.of(otherOwner));
+
+        String file = """
+                first_name,last_name,email,login
+                Sam,Student,sam@example.com,taken
+                """;
+
+        StudentImportService.ImportResult result = service.importStudents(COURSE_ID, TEACHER_ID, csv(file));
+
+        assertEquals(1, result.response().errors());
+        assertEquals("f1.import.row.loginTaken", result.response().rows().get(0).messageKey());
+        assertEquals("oldlogin", current.getUsername());
+        verify(enrollmentRepository, never()).save(any(Enrollment.class));
     }
 
     @Test

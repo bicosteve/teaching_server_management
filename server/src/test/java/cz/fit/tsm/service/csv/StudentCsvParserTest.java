@@ -39,6 +39,40 @@ class StudentCsvParserTest {
     }
 
     @Test
+    void canonicalisesEmailToLowercase() {
+        // Email is the import's stable identity key and must be stored lowercase so
+        // it matches the existing case-insensitive login lookup (AuthService) and so
+        // re-imports with different casing stay idempotent.
+        String csv = """
+                first_name,last_name,email,login
+                Sam,Student,  Sam.Student@Example.COM ,sstudent
+                """;
+
+        ParsedStudentCsv result = parser.parse(in(csv));
+
+        assertEquals(1, result.validRows().size());
+        assertEquals("sam.student@example.com", result.validRows().get(0).email());
+    }
+
+    @Test
+    void treatsEmailsDifferingOnlyByCaseAsDuplicatesAndReportsTheLater() {
+        // Two rows whose emails differ only in case are the same person: the first
+        // wins, the second is reported (not imported).
+        String csv = """
+                first_name,last_name,email,login
+                Sam,Student,sam@example.com,sstudent
+                Samuel,Student,SAM@EXAMPLE.COM,sstudent2
+                """;
+
+        ParsedStudentCsv result = parser.parse(in(csv));
+
+        assertEquals(1, result.validRows().size());
+        assertEquals("sam@example.com", result.validRows().get(0).email());
+        assertEquals(1, result.errors().size());
+        assertEquals("f1.import.row.duplicateEmailInFile", result.errors().get(0).messageKey());
+    }
+
+    @Test
     void stripsUtf8Bom() {
         String csv = "\ufefffirst_name,last_name,email,login\n"
                 + "Sam,Student,sam.student@example.com,sstudent\n";

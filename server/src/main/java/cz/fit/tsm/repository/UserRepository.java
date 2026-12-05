@@ -11,6 +11,13 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
 	Optional<User> findByUsername(String username);
 
+	/**
+	 * Case-insensitive username lookup. Used by the student import's login-conflict
+	 * check so an imported (always-lowercase) login never silently collides with a
+	 * mixed-case username created by another path on a case-insensitive consumer.
+	 */
+	Optional<User> findByUsernameIgnoreCase(String username);
+
 	Optional<User> findByEmail(String email);
 
 	Optional<User> findByUsernameOrEmail(String username, String email);

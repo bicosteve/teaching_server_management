@@ -53,7 +53,23 @@ public class StudentRowImporter {
 
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	public ImportRowResult importRow(UUID courseId, ParsedStudentRow row) {
+		// Identity is keyed on email (the import's stable key).
 		Optional<User> existing = userRepository.findByEmail(row.email());
+
+		// The requested login must be free, or held by this same user. The check is
+		// case-insensitive and runs for BOTH create and update: the username unique
+		// index is case-sensitive, so without this a case-only variant (e.g. "Taken"
+		// vs "taken") would silently create a near-duplicate login on the create path.
+		Optional<User> loginHolder = userRepository.findByUsernameIgnoreCase(row.login());
+		boolean heldByDifferentUser = loginHolder.isPresent()
+				&& !(existing.isPresent() && loginHolder.get().getEmail().equals(existing.get().getEmail()));
+		if (heldByDifferentUser) {
+			return new ImportRowResult(
+					new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.ERROR, "f1.import.row.loginTaken",
+							row.login()),
+					null);
+		}
+
 		if (existing.isPresent()) {
 			return updateExisting(courseId, row, existing.get());
 		}
@@ -73,17 +89,7 @@ public class StudentRowImporter {
 	}
 
 	private ImportRowResult updateExisting(UUID courseId, ParsedStudentRow row, User user) {
-		// If the requested login is held by a *different* user, this row conflicts.
-		// Identity is keyed on email (the import's stable key); the login holder is
-		// "different" when its email differs from the user matched for this row.
-		Optional<User> loginHolder = userRepository.findByUsername(row.login());
-		if (loginHolder.isPresent() && !loginHolder.get().getEmail().equals(user.getEmail())) {
-			return new ImportRowResult(
-					new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.ERROR, "f1.import.row.loginTaken",
-							row.login()),
-					null);
-		}
-
+		// Login-conflict is already checked in importRow (covers both paths).
 		user.updateProfile(row.firstName(), row.lastName(), row.login());
 		user.activate();
 		userRepository.save(user);

@@ -90,6 +90,14 @@ public class StudentCsvParser {
                     errors.add(new RowError(rowNumber, "f1.import.row.missingField"));
                     continue;
                 }
+
+                // Canonicalise the email to lowercase: it is the import's stable identity
+                // key, so the in-file dedup, the DB lookup (findByEmail), the stored value,
+                // and the existing case-insensitive login lookup (AuthService) must all
+                // agree. Without this, "Sam@x.com" and "sam@x.com" are treated as different
+                // people and an imported student cannot log in by email.
+                email = email.toLowerCase(Locale.ROOT);
+
                 if (!isValidEmail(email)) {
                     errors.add(new RowError(rowNumber, "f1.import.row.invalidEmail"));
                     continue;
@@ -102,7 +110,7 @@ public class StudentCsvParser {
                     errors.add(new RowError(rowNumber, "f1.import.row.duplicateLoginInFile"));
                     continue;
                 }
-                if (!seenEmails.add(email.toLowerCase(Locale.ROOT))) {
+                if (!seenEmails.add(email)) {
                     errors.add(new RowError(rowNumber, "f1.import.row.duplicateEmailInFile"));
                     continue;
                 }
