@@ -23,6 +23,7 @@ import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.faces.common.Messages;
+import cz.fit.tsm.service.EnrollmentQueryService;
 import cz.fit.tsm.service.StudentImportService;
 import cz.fit.tsm.service.csv.CsvFormatException;
 import jakarta.inject.Named;
@@ -43,15 +44,18 @@ public class TeacherStudentBean implements Serializable {
 	private static final long serialVersionUID = 1L;
 
 	private final StudentImportService studentImportService;
+	private final EnrollmentQueryService enrollmentQueryService;
 	private final HomeBean homeBean;
 	private final TeacherCourseBean courseBean;
 
 	private StudentImportResultResponse result;
 	private List<IssuedCredential> credentials = new ArrayList<>();
 
-	public TeacherStudentBean(StudentImportService studentImportService, HomeBean homeBean,
+	public TeacherStudentBean(StudentImportService studentImportService,
+			EnrollmentQueryService enrollmentQueryService, HomeBean homeBean,
 			@Lazy TeacherCourseBean courseBean) {
 		this.studentImportService = studentImportService;
+		this.enrollmentQueryService = enrollmentQueryService;
 		this.homeBean = homeBean;
 		this.courseBean = courseBean;
 	}
@@ -86,6 +90,20 @@ public class TeacherStudentBean implements Serializable {
 
 	public StudentImportResultResponse getResult() {
 		return result;
+	}
+
+	/**
+	 * The current enrolled roster for the selected course (PR #18 C2), loaded
+	 * fresh from the database on each render so it never depends on a transient
+	 * import summary. Empty when no course is selected.
+	 */
+	public List<UserResponse> getEnrolledStudents() {
+		UserResponse user = homeBean.getCurrentUser();
+		CourseResponse course = courseBean.getSelectedCourse();
+		if (user == null || course == null) {
+			return List.of();
+		}
+		return enrollmentQueryService.listEnrolled(course.id(), user.id());
 	}
 
 	public boolean isHasResult() {

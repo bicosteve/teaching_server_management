@@ -11,6 +11,7 @@ import org.mockito.Mockito;
 
 import cz.fit.tsm.dto.IssuedCredential;
 import cz.fit.tsm.faces.common.HomeBean;
+import cz.fit.tsm.service.EnrollmentQueryService;
 import cz.fit.tsm.service.StudentImportService;
 
 /**
@@ -23,6 +24,7 @@ class TeacherStudentBeanTest {
 	private TeacherStudentBean newBean() {
 		return new TeacherStudentBean(
 				Mockito.mock(StudentImportService.class),
+				Mockito.mock(EnrollmentQueryService.class),
 				Mockito.mock(HomeBean.class),
 				Mockito.mock(TeacherCourseBean.class));
 	}

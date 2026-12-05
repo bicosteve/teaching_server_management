@@ -36,7 +36,7 @@
 
     <p:card rendered="#{teacherStudentBean.hasResult}">
         <div class="flex align-items-center justify-content-between gap-2 flex-wrap mb-3">
-            <h2 class="text-base font-medium m-0">#{msg['f1.import.summary']}</h2>
+            <h2 class="text-base font-medium m-0">#{msg['f1.import.submittedForApproval']}</h2>
             <h:outputLink value="#{request.contextPath}/teacher/import-credentials"
                           rendered="#{teacherStudentBean.hasCredentials}"
                           styleClass="ui-button ui-widget ui-state-default ui-corner-all ui-button-outlined ui-button-sm ui-button-text-icon-left no-underline">
@@ -46,6 +46,8 @@
         </div>
 
         <p class="m-0 mb-3 text-sm font-normal text-color-secondary">#{teacherStudentBean.summary}</p>
+			<p class="m-0 mb-3 text-xs font-normal text-color-secondary"
+				rendered="#{teacherStudentBean.hasCredentials}">#{msg['f1.import.credentialsHint']}</p>
 
         <p:dataTable id="importRows" value="#{teacherStudentBean.result.rows()}" var="row"
                      stripedRows="true" styleClass="w-full" tableStyle="width:100%; table-layout:fixed">
@@ -67,4 +69,26 @@
             </p:column>
         </p:dataTable>
     </p:card>
+
+	<p:card styleClass="mt-3">
+		<h2 class="text-base font-medium m-0 mb-3">#{msg['f1.roster.heading']}</h2>
+		<p:dataTable id="enrolledStudents" value="#{teacherStudentBean.enrolledStudents}" var="student"
+			stripedRows="true" styleClass="w-full" tableStyle="width:100%; table-layout:fixed"
+			emptyMessage="#{msg['f1.roster.empty']}">
+			<p:column headerText="#{msg['f1.roster.col.login']}" style="width:22%">
+				<span class="text-sm font-normal">#{student.username()}</span>
+			</p:column>
+			<p:column headerText="#{msg['f1.roster.col.name']}" style="width:30%">
+				<span class="text-sm font-normal">#{student.firstName()} #{student.lastName()}</span>
+			</p:column>
+			<p:column headerText="#{msg['f1.roster.col.email']}" style="width:33%">
+				<span class="block overflow-hidden white-space-nowrap text-overflow-ellipsis text-sm font-normal text-color-secondary"
+					title="#{student.email()}">#{student.email()}</span>
+			</p:column>
+			<p:column headerText="#{msg['f1.roster.col.status']}" style="width:15%">
+				<p:tag value="#{student.status()}"
+					severity="#{student.status().name() eq 'ACTIVE' ? 'success' : 'warning'}"/>
+			</p:column>
+		</p:dataTable>
+	</p:card>
 </ui:composition>
