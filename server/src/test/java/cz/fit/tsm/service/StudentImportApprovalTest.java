@@ -60,6 +60,7 @@ class StudentImportApprovalTest {
 		passwordEncoder = new BCryptPasswordEncoder();
 		tokenService = Mockito.mock(PasswordResetTokenService.class);
 
+		when(userRepository.findByAdmissionNumber(anyString())).thenReturn(Optional.empty());
 		when(userRepository.findByEmail(anyString())).thenReturn(Optional.empty());
 		when(userRepository.findByUsernameIgnoreCase(anyString())).thenReturn(Optional.empty());
 		when(enrollmentRepository.existsByCourseIdAndStudentId(any(), any())).thenReturn(false);
@@ -82,9 +83,22 @@ class StudentImportApprovalTest {
 				ServerOperationStatus.APPROVED, UUID.randomUUID());
 	}
 
-	private static User existing(String email, String username) {
-		return new User("Old", "Name", email, "$2a$10$oldhasholdhasholdhasholdhasholdhasholdhasholdha",
-				UserRole.STUDENT, username, UserStatus.ACTIVE);
+	private static User existing(String admissionNumber, String email, String username) {
+		User u = new User("Old", "Name", email, "$2a$10$oldhasholdhasholdhasholdhasholdhasholdhasholdha",
+				UserRole.STUDENT, username, UserStatus.ACTIVE, admissionNumber, "2020");
+		setId(u, UUID.randomUUID());
+		return u;
+	}
+
+	private static void setId(User u, UUID id) {
+		try {
+			java.lang.reflect.Field f = User.class.getDeclaredField("id");
+			f.setAccessible(true);
+			f.set(u, id);
+		}
+		catch (ReflectiveOperationException e) {
+			throw new RuntimeException(e);
+		}
 	}
 
 	@Test
@@ -109,7 +123,7 @@ class StudentImportApprovalTest {
 		// Review Focus: one login is now taken by a DIFFERENT user between upload
 		// and approval. That row errors; the other still imports; batch not rolled back.
 		when(userRepository.findByUsernameIgnoreCase("taken"))
-				.thenReturn(Optional.of(existing("other@x.com", "Taken")));
+				.thenReturn(Optional.of(existing("A900", "other@x.com", "Taken")));
 
 		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
 				new ParsedStudentRow(1, "Ann", "Lee", "A100", "ann@x.com", "taken", "2024"),
@@ -127,7 +141,9 @@ class StudentImportApprovalTest {
 
 	@Test
 	void executeApproved_reportsEnrolledForExistingUser() {
-		when(userRepository.findByEmail("sam@x.com")).thenReturn(Optional.of(existing("sam@x.com", "oldlogin")));
+		// Identity matches on admission_number A100; the login may change on re-import.
+		when(userRepository.findByAdmissionNumber("A100"))
+				.thenReturn(Optional.of(existing("A100", "sam@x.com", "oldlogin")));
 
 		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
 				new ParsedStudentRow(1, "Sam", "Student", "A100", "sam@x.com", "newlogin", "2024")), List.of());

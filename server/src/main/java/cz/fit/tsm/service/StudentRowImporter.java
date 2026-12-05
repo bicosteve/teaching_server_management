@@ -63,16 +63,19 @@ public class StudentRowImporter {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ImportRowResult importRow(UUID courseId, ParsedStudentRow row) {
-        // Identity is keyed on email (the import's stable key).
-        Optional<User> existing = userRepository.findByEmail(row.email());
+        // Identity is keyed on admission_number (C4): the admissions office's stable
+        // per-student key. A row matches an existing student by admission_number,
+        // never by email -- a student's school email can change between imports.
+        Optional<User> existing = userRepository.findByAdmissionNumber(row.admissionNumber());
 
         // The requested login must be free, or held by this same user. The check is
         // case-insensitive and runs for BOTH create and update: the username unique
         // index is case-sensitive, so without this a case-only variant (e.g. "Taken"
         // vs "taken") would silently create a near-duplicate login on the create path.
+        // "Same user" is compared by persisted id (the stable identity), not email.
         Optional<User> loginHolder = userRepository.findByUsernameIgnoreCase(row.login());
         boolean heldByDifferentUser = loginHolder.isPresent()
-                && !(existing.isPresent() && loginHolder.get().getEmail().equals(existing.get().getEmail()));
+                && !(existing.isPresent() && loginHolder.get().getId().equals(existing.get().getId()));
         if (heldByDifferentUser) {
             return new ImportRowResult(
                     new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.ERROR, "f1.import.row.loginTaken",
@@ -83,6 +86,17 @@ public class StudentRowImporter {
         if (existing.isPresent()) {
             return updateExisting(courseId, row, existing.get());
         }
+
+        // New admission_number. Email stays UNIQUE, so if this email already belongs
+        // to a DIFFERENT student the insert would violate the unique index. Report it
+        // as an error row instead of letting the constraint blow up the transaction.
+        Optional<User> emailHolder = userRepository.findByEmail(row.email());
+        if (emailHolder.isPresent()) {
+            return new ImportRowResult(
+                    new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.ERROR, "f1.import.row.emailTaken",
+                            row.login()),
+                    null);
+        }
         return createNew(courseId, row);
     }
 
@@ -90,7 +104,8 @@ public class StudentRowImporter {
         // Store a throwaway random secret the student can never use; they set their
         // own password via the set-password link. No plaintext leaves this method.
         User user = new User(row.firstName(), row.lastName(), row.email(),
-                passwordEncoder.encode(unusableSecret()), UserRole.STUDENT, row.login(), UserStatus.ACTIVE);
+                passwordEncoder.encode(unusableSecret()), UserRole.STUDENT, row.login(), UserStatus.ACTIVE,
+                row.admissionNumber(), row.sinceWhen());
         User saved = userRepository.save(user);
         enrol(courseId, saved.getId());
         PasswordResetToken token = passwordResetTokenService.issueFor(saved.getId());
@@ -102,7 +117,7 @@ public class StudentRowImporter {
 
     private ImportRowResult updateExisting(UUID courseId, ParsedStudentRow row, User user) {
         // Login-conflict is already checked in importRow (covers both paths).
-        user.updateProfile(row.firstName(), row.lastName(), row.login());
+        user.updateProfile(row.firstName(), row.lastName(), row.login(), row.email(), row.sinceWhen());
         user.activate();
         userRepository.save(user);
 

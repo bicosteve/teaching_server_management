@@ -129,13 +129,6 @@ public class User {
 		this.sinceWhen = sinceWhen;
 	}
 
-	/**
-	 * Overload that preserves current email and sinceWhen values.
-	 */
-	public void updateProfile(String firstName, String lastName, String username) {
-		updateProfile(firstName, lastName, username, this.email, this.sinceWhen);
-	}
-
 	/** Marks the user ACTIVE, e.g. when an inactive student is re-imported. */
 	public void activate() {
 		this.status = UserStatus.ACTIVE;
