@@ -22,7 +22,7 @@
 
 			<p:column headerText="#{msg['admin.operations.type']}" style="width:15%">
 				<span class="block overflow-hidden white-space-nowrap text-overflow-ellipsis text-sm font-normal"
-					title="#{operation.type()}">#{operation.type()}</span>
+					title="#{msg['operation.type.'.concat(operation.type().name())]}">#{msg['operation.type.'.concat(operation.type().name())]}</span>
 			</p:column>
 			<p:column headerText="#{msg['admin.operations.target']}" style="width:24%">
 				<span class="block overflow-hidden white-space-nowrap text-overflow-ellipsis text-sm font-normal text-color-secondary"
@@ -85,7 +85,7 @@
 		<h:panelGroup layout="block" styleClass="flex flex-column gap-3"
 			rendered="#{adminOperationsBean.selected ne null}">
 			<div class="flex align-items-center justify-content-between gap-2 flex-wrap">
-				<span class="text-sm font-medium">#{adminOperationsBean.selected.type()}</span>
+				<span class="text-sm font-medium">#{msg['operation.type.'.concat(adminOperationsBean.selected.type().name())]}</span>
 				<span title="#{msg[adminOperationsBean.selected.statusTooltipKey()]}">
 					<p:tag value="#{adminOperationsBean.selected.status()}"
 						severity="#{adminOperationsBean.selected.statusSeverity()}"/>

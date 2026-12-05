@@ -11,7 +11,9 @@ CREATE TABLE IF NOT EXISTS users (
 	role TEXT NOT NULL CHECK (role IN ('ADMIN', 'TEACHER', 'STUDENT')),
 	username TEXT NOT NULL UNIQUE,
 	status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'INACTIVE', 'PENDING')),
-	created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	admission_number TEXT,
+	since_when TEXT
 );
 
 CREATE TABLE IF NOT EXISTS courses (
@@ -91,6 +93,15 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+	token TEXT NOT NULL UNIQUE,
+	user_id UUID NOT NULL REFERENCES users (id),
+	expires_at TIMESTAMPTZ NOT NULL,
+	used_at TIMESTAMPTZ,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE INDEX IF NOT EXISTS idx_courses_teacher_id ON courses (teacher_id);
 CREATE INDEX IF NOT EXISTS idx_enrollments_course_id ON enrollments (course_id);
 CREATE INDEX IF NOT EXISTS idx_enrollments_student_id ON enrollments (student_id);
@@ -104,3 +115,5 @@ CREATE INDEX IF NOT EXISTS idx_server_operations_requested_by ON server_operatio
 CREATE INDEX IF NOT EXISTS idx_server_operations_approved_by ON server_operations (approved_by);
 CREATE INDEX IF NOT EXISTS idx_server_operation_courses_course_id ON server_operation_courses (course_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id ON audit_logs (user_id);
+CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user_id ON password_reset_tokens (user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_admission_number ON users (admission_number) WHERE admission_number IS NOT NULL;

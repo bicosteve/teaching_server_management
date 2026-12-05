@@ -1,0 +1,191 @@
+package cz.fit.tsm.service;
+
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import cz.fit.tsm.dto.ImportOutcome;
+import cz.fit.tsm.dto.IssuedCredential;
+import cz.fit.tsm.dto.StudentImportResultResponse;
+import cz.fit.tsm.dto.StudentImportRowOutcome;
+import cz.fit.tsm.model.ServerOperation;
+import cz.fit.tsm.model.ServerOperationCourse;
+import cz.fit.tsm.model.ServerOperationStatus;
+import cz.fit.tsm.model.ServerOperationType;
+import cz.fit.tsm.repository.CourseRepository;
+import cz.fit.tsm.repository.ServerOperationCourseRepository;
+import cz.fit.tsm.repository.ServerOperationRepository;
+import cz.fit.tsm.service.StudentRowImporter.ImportRowResult;
+import cz.fit.tsm.service.csv.ParsedStudentCsv;
+import cz.fit.tsm.service.csv.ParsedStudentRow;
+import cz.fit.tsm.service.csv.RowError;
+import cz.fit.tsm.service.csv.StudentCsvParser;
+
+/**
+ * Orchestrates a student CSV import for a course in two stages (PR #18 C1):
+ *
+ * <ol>
+ * <li><b>Upload</b> ({@link #requestImport}): verifies ownership, parses and
+ * validates the file, and enqueues a PENDING {@code IMPORT_STUDENTS} operation
+ * whose payload holds the validated rows and parse errors. <b>No users are
+ * created.</b> The teacher sees a preview.</li>
+ * <li><b>Approval</b> ({@link #executeApproved}): decodes the payload and
+ * imports each row in its own transaction (via {@link StudentRowImporter}), so
+ * one failing row never rolls back the others. The issued set-password links are
+ * encoded into the operation's {@code executionResult} for the teacher's
+ * download.</li>
+ * </ol>
+ */
+@Service
+public class StudentImportService {
+
+	private static final Logger log = LoggerFactory.getLogger(StudentImportService.class);
+
+	private final StudentRowImporter rowImporter;
+	private final CourseRepository courseRepository;
+	private final StudentCsvParser parser;
+	private final ServerOperationRepository operationRepository;
+	private final ServerOperationCourseRepository operationCourseRepository;
+
+	public StudentImportService(StudentRowImporter rowImporter, CourseRepository courseRepository,
+			StudentCsvParser parser, ServerOperationRepository operationRepository,
+			ServerOperationCourseRepository operationCourseRepository) {
+		this.rowImporter = rowImporter;
+		this.courseRepository = courseRepository;
+		this.parser = parser;
+		this.operationRepository = operationRepository;
+		this.operationCourseRepository = operationCourseRepository;
+	}
+
+	/**
+	 * The result of executing an approved import: the summary response (no
+	 * plaintext passwords) and the issued set-password credentials for newly
+	 * created students, which the teacher downloads as links.
+	 */
+	public record ImportExecutionResult(StudentImportResultResponse response, List<IssuedCredential> credentials) {
+	}
+
+	/**
+	 * Validates an uploaded CSV and enqueues a PENDING IMPORT_STUDENTS operation
+	 * for admin approval. Creates no users. Returns a preview: the valid rows as
+	 * {@code PENDING} and any parse errors as {@code ERROR}.
+	 */
+	@Transactional
+	public StudentImportResultResponse requestImport(UUID courseId, UUID teacherId, InputStream csv) {
+		courseRepository.findByIdAndTeacherId(courseId, teacherId)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+
+		ParsedStudentCsv parsed = parser.parse(csv);
+
+		ServerOperation operation = new ServerOperation(
+				ServerOperationType.IMPORT_STUDENTS,
+				StudentImportPayload.encode(parsed),
+				ServerOperationStatus.PENDING,
+				teacherId);
+		ServerOperation saved = operationRepository.save(operation);
+		operationCourseRepository.save(new ServerOperationCourse(saved.getId(), courseId));
+		log.info("requestImport: enqueued IMPORT_STUDENTS op={} course={} teacher={} validRows={} errors={}",
+				saved.getId(), courseId, teacherId, parsed.validRows().size(), parsed.errors().size());
+
+		return previewResponse(parsed);
+	}
+
+	/**
+	 * Executes an approved IMPORT_STUDENTS operation: creates/updates and enrols
+	 * each validated row, issuing a one-time set-password link per new student.
+	 * One failing row is reported as ERROR without rolling back the batch.
+	 *
+	 * <p>Runs in its OWN transaction ({@code REQUIRES_NEW}) so that if this method
+	 * throws (e.g. a malformed payload), the caller's approval transaction is not
+	 * marked rollback-only — {@code ServerOperationService.approve} can then catch
+	 * the failure and persist a FAILED operation instead of hitting an
+	 * {@code UnexpectedRollbackException} on commit. Per-row work still runs in its
+	 * own nested {@code REQUIRES_NEW} transaction via {@link StudentRowImporter}.
+	 */
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
+	public ImportExecutionResult executeApproved(UUID courseId, ServerOperation operation) {
+		List<ParsedStudentRow> validRows = StudentImportPayload.decodeRows(operation.getPayload());
+		List<RowError> parseErrors = StudentImportPayload.decodeErrors(operation.getPayload());
+
+		List<StudentImportRowOutcome> rows = new ArrayList<>();
+		List<IssuedCredential> credentials = new ArrayList<>();
+
+		for (RowError error : parseErrors) {
+			rows.add(new StudentImportRowOutcome(error.rowNumber(), ImportOutcome.ERROR, error.messageKey(), null));
+		}
+
+		for (ParsedStudentRow row : validRows) {
+			ImportRowResult result;
+			try {
+				result = rowImporter.importRow(courseId, row);
+			}
+			catch (RuntimeException ex) {
+				log.warn("executeApproved: row {} (login={}) failed: {}", row.rowNumber(), row.login(), ex.toString());
+				rows.add(new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.ERROR,
+						"f1.import.row.importFailed", row.login()));
+				continue;
+			}
+			rows.add(result.outcome());
+			if (result.credential() != null) {
+				credentials.add(result.credential());
+			}
+		}
+
+		rows.sort(Comparator.comparingInt(StudentImportRowOutcome::rowNumber));
+		log.info("executeApproved: course={} op={} created={} total={}",
+				courseId, operation.getId(), credentials.size(), rows.size());
+		return new ImportExecutionResult(StudentImportResultResponse.from(rows), List.copyOf(credentials));
+	}
+
+	/**
+	 * The set-password credentials from the most recent COMPLETED IMPORT_STUDENTS
+	 * operation for a teacher's course, for the credentials download. Empty when
+	 * there is no completed import or it created no new students.
+	 */
+	@Transactional(readOnly = true)
+	public List<IssuedCredential> credentialsFor(UUID courseId, UUID teacherId) {
+		courseRepository.findByIdAndTeacherId(courseId, teacherId)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+
+		return latestCompletedImport(courseId, teacherId)
+				.map(ServerOperation::getExecutionResult)
+				.map(IssuedCredentialCodec::decode)
+				.orElse(List.of());
+	}
+
+	private Optional<ServerOperation> latestCompletedImport(UUID courseId, UUID teacherId) {
+		return operationCourseRepository.findAllByCourseId(courseId).stream()
+				.map(ServerOperationCourse::getOperationId)
+				.map(operationRepository::findById)
+				.flatMap(Optional::stream)
+				.filter(op -> op.getType() == ServerOperationType.IMPORT_STUDENTS)
+				.filter(op -> op.getStatus() == ServerOperationStatus.COMPLETED)
+				.filter(op -> teacherId.equals(op.getRequestedBy()))
+				.max(Comparator.comparing(op -> op.getExecutedAt() != null
+						? op.getExecutedAt() : op.getCreatedAt()));
+	}
+
+	private static StudentImportResultResponse previewResponse(ParsedStudentCsv parsed) {
+		List<StudentImportRowOutcome> rows = new ArrayList<>();
+		for (RowError error : parsed.errors()) {
+			rows.add(new StudentImportRowOutcome(error.rowNumber(), ImportOutcome.ERROR, error.messageKey(), null));
+		}
+		for (ParsedStudentRow row : parsed.validRows()) {
+			rows.add(new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.PENDING,
+					"f1.import.row.pending", row.login()));
+		}
+		rows.sort(Comparator.comparingInt(StudentImportRowOutcome::rowNumber));
+		return StudentImportResultResponse.from(rows);
+	}
+}

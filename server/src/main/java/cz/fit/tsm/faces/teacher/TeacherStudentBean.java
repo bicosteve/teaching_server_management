@@ -1,0 +1,190 @@
+package cz.fit.tsm.faces.teacher;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStreamWriter;
+import java.io.Serializable;
+import java.io.UncheckedIOException;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+import org.primefaces.event.FileUploadEvent;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.stereotype.Component;
+import org.springframework.web.context.annotation.SessionScope;
+import org.springframework.web.server.ResponseStatusException;
+
+import cz.fit.tsm.dto.CourseResponse;
+import cz.fit.tsm.dto.IssuedCredential;
+import cz.fit.tsm.dto.StudentImportResultResponse;
+import cz.fit.tsm.dto.UserResponse;
+import cz.fit.tsm.faces.common.HomeBean;
+import cz.fit.tsm.faces.common.Messages;
+import cz.fit.tsm.service.EnrollmentQueryService;
+import cz.fit.tsm.service.StudentImportService;
+import cz.fit.tsm.service.csv.CsvFormatException;
+import jakarta.inject.Named;
+
+/**
+ * Backs the teacher's "Manage Students" view: accepts a CSV upload, which
+ * validates the rows and enqueues an admin-approval request for the selected
+ * course (PR #18 C1) — no users are created here. Holds the upload preview plus
+ * the set-password links from the most recent approved import so the teacher can
+ * download them (re-downloadable for the session). The download carries
+ * {@code login,set_password_url} links, never plaintext passwords (PR #18 C3).
+ */
+@Named
+@Component
+@SessionScope
+public class TeacherStudentBean implements Serializable {
+
+	private static final long serialVersionUID = 1L;
+
+	private final StudentImportService studentImportService;
+	private final EnrollmentQueryService enrollmentQueryService;
+	private final HomeBean homeBean;
+	private final TeacherCourseBean courseBean;
+
+	private StudentImportResultResponse result;
+
+	public TeacherStudentBean(StudentImportService studentImportService,
+			EnrollmentQueryService enrollmentQueryService, HomeBean homeBean,
+			@Lazy TeacherCourseBean courseBean) {
+		this.studentImportService = studentImportService;
+		this.enrollmentQueryService = enrollmentQueryService;
+		this.homeBean = homeBean;
+		this.courseBean = courseBean;
+	}
+
+	public void handleUpload(FileUploadEvent event) {
+		UserResponse user = homeBean.getCurrentUser();
+		CourseResponse course = courseBean.getSelectedCourse();
+		if (user == null || course == null) {
+			Messages.errorKey("f1.import.noCourse");
+			return;
+		}
+
+		// The new upload is only enqueued (PENDING): no users are created and no
+		// set-password links exist yet. Credentials are resolved on demand from the
+		// most recent COMPLETED import (see currentCredentials), so there is nothing
+		// to stash here and no stale batch's links can leak (PR #18 C3).
+		this.result = null;
+
+		try (InputStream in = event.getFile().getInputStream()) {
+			this.result = studentImportService.requestImport(course.id(), user.id(), in);
+			Messages.info(Messages.get("f1.import.requested"));
+		}
+		catch (CsvFormatException ex) {
+			Messages.errorKey("f1.import.badHeader");
+		}
+		catch (ResponseStatusException ex) {
+			Messages.error(ex.getReason() != null ? ex.getReason() : Messages.get("f1.import.failed"));
+		}
+		catch (IOException ex) {
+			Messages.errorKey("f1.import.failed");
+		}
+	}
+
+	public StudentImportResultResponse getResult() {
+		return result;
+	}
+
+	/**
+	 * The current enrolled roster for the selected course (PR #18 C2), loaded
+	 * fresh from the database on each render so it never depends on a transient
+	 * import summary. Empty when no course is selected.
+	 */
+	public List<UserResponse> getEnrolledStudents() {
+		UserResponse user = homeBean.getCurrentUser();
+		CourseResponse course = courseBean.getSelectedCourse();
+		if (user == null || course == null) {
+			return List.of();
+		}
+		return enrollmentQueryService.listEnrolled(course.id(), user.id());
+	}
+
+	public boolean isHasResult() {
+		return result != null;
+	}
+
+	/** Localised one-line summary of the import counts for the view. */
+	public String getSummary() {
+		if (result == null) {
+			return "";
+		}
+		// The upload produces a preview: valid rows are queued for approval
+		// (pending) and invalid rows are errors. No users are created yet.
+		return Messages.get("f1.import.previewCounts")
+				.replace("{0}", Integer.toString(result.pending()))
+				.replace("{1}", Integer.toString(result.errors()));
+	}
+
+	public boolean isHasCredentials() {
+		return !currentCredentials().isEmpty();
+	}
+
+	/**
+	 * The set-password links for the selected course's most recent COMPLETED
+	 * import, resolved on demand (never stashed), so the teacher sees the current
+	 * approved batch — not a stale one — and the download works in a later session
+	 * after an admin approves (PR #18 C2/C3). Empty when no course is selected or
+	 * nothing has completed.
+	 */
+	private List<IssuedCredential> currentCredentials() {
+		if (credentialsResolverForTest != null) {
+			return credentialsResolverForTest;
+		}
+		UserResponse user = homeBean.getCurrentUser();
+		CourseResponse course = courseBean.getSelectedCourse();
+		if (user == null || course == null) {
+			return List.of();
+		}
+		return studentImportService.credentialsFor(course.id(), user.id());
+	}
+
+	/** Test seam: forces {@link #currentCredentials()} to return a fixed list. */
+	private List<IssuedCredential> credentialsResolverForTest;
+
+	void setCredentialsForTest(List<IssuedCredential> credentials) {
+		this.credentialsResolverForTest = List.copyOf(credentials);
+	}
+
+	/**
+	 * Builds the credentials CSV ({@code login,set_password_url}) on demand from
+	 * the held list — set-password links, never passwords (PR #18 C3). With no new
+	 * students the CSV is header-only (no error). Rebuilt each call so the download
+	 * works repeatedly within the session. Streamed to the teacher by
+	 * {@link cz.fit.tsm.controller.teacher.TeacherCredentialsDownloadController}
+	 * (a dedicated GET endpoint) rather than JSF {@code p:fileDownload}, which is
+	 * unreliable inside the AJAX-updated fragment.
+	 */
+	public byte[] buildCredentialsCsv() {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		try (Writer writer = new OutputStreamWriter(out, StandardCharsets.UTF_8)) {
+			writer.write("login,set_password_url\n");
+			for (IssuedCredential credential : currentCredentials()) {
+				writer.write(csvField(credential.login()));
+				writer.write(",");
+				writer.write(csvField(credential.setPasswordUrl()));
+				writer.write("\n");
+			}
+		}
+		catch (IOException ex) {
+			throw new UncheckedIOException("Failed to build credentials CSV", ex);
+		}
+		return out.toByteArray();
+	}
+
+	/** Minimal CSV quoting: wrap in quotes and double embedded quotes if needed. */
+	private static String csvField(String value) {
+		if (value == null) {
+			return "";
+		}
+		if (value.contains(",") || value.contains("\"") || value.contains("\n")) {
+			return "\"" + value.replace("\"", "\"\"") + "\"";
+		}
+		return value;
+	}
+}
