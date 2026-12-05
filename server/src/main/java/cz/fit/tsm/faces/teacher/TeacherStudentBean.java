@@ -8,7 +8,6 @@ import java.io.Serializable;
 import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 
 import org.primefaces.event.FileUploadEvent;
@@ -49,7 +48,6 @@ public class TeacherStudentBean implements Serializable {
 	private final TeacherCourseBean courseBean;
 
 	private StudentImportResultResponse result;
-	private List<IssuedCredential> credentials = new ArrayList<>();
 
 	public TeacherStudentBean(StudentImportService studentImportService,
 			EnrollmentQueryService enrollmentQueryService, HomeBean homeBean,
@@ -68,13 +66,14 @@ public class TeacherStudentBean implements Serializable {
 			return;
 		}
 
-		// Clear any prior result/credentials before the new import.
+		// The new upload is only enqueued (PENDING): no users are created and no
+		// set-password links exist yet. Credentials are resolved on demand from the
+		// most recent COMPLETED import (see currentCredentials), so there is nothing
+		// to stash here and no stale batch's links can leak (PR #18 C3).
 		this.result = null;
-		this.credentials = new ArrayList<>();
 
 		try (InputStream in = event.getFile().getInputStream()) {
 			this.result = studentImportService.requestImport(course.id(), user.id(), in);
-			this.credentials = new ArrayList<>(studentImportService.credentialsFor(course.id(), user.id()));
 			Messages.info(Messages.get("f1.import.requested"));
 		}
 		catch (CsvFormatException ex) {
@@ -123,12 +122,33 @@ public class TeacherStudentBean implements Serializable {
 	}
 
 	public boolean isHasCredentials() {
-		return !credentials.isEmpty();
+		return !currentCredentials().isEmpty();
 	}
 
-	/** Test seam: seeds the held set-password credentials for the download. */
+	/**
+	 * The set-password links for the selected course's most recent COMPLETED
+	 * import, resolved on demand (never stashed), so the teacher sees the current
+	 * approved batch — not a stale one — and the download works in a later session
+	 * after an admin approves (PR #18 C2/C3). Empty when no course is selected or
+	 * nothing has completed.
+	 */
+	private List<IssuedCredential> currentCredentials() {
+		if (credentialsResolverForTest != null) {
+			return credentialsResolverForTest;
+		}
+		UserResponse user = homeBean.getCurrentUser();
+		CourseResponse course = courseBean.getSelectedCourse();
+		if (user == null || course == null) {
+			return List.of();
+		}
+		return studentImportService.credentialsFor(course.id(), user.id());
+	}
+
+	/** Test seam: forces {@link #currentCredentials()} to return a fixed list. */
+	private List<IssuedCredential> credentialsResolverForTest;
+
 	void setCredentialsForTest(List<IssuedCredential> credentials) {
-		this.credentials = new ArrayList<>(credentials);
+		this.credentialsResolverForTest = List.copyOf(credentials);
 	}
 
 	/**
@@ -144,7 +164,7 @@ public class TeacherStudentBean implements Serializable {
 		ByteArrayOutputStream out = new ByteArrayOutputStream();
 		try (Writer writer = new OutputStreamWriter(out, StandardCharsets.UTF_8)) {
 			writer.write("login,set_password_url\n");
-			for (IssuedCredential credential : credentials) {
+			for (IssuedCredential credential : currentCredentials()) {
 				writer.write(csvField(credential.login()));
 				writer.write(",");
 				writer.write(csvField(credential.setPasswordUrl()));

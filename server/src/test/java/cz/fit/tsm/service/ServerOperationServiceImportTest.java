@@ -96,4 +96,27 @@ class ServerOperationServiceImportTest {
 
 		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
 	}
+
+	/**
+	 * Regression guard for the approval rollback bug (review H1): when the import
+	 * fails mid-approval, {@code approve} must persist a FAILED operation instead
+	 * of letting the failure mark the approval transaction rollback-only. That
+	 * only holds if {@code StudentImportService.executeApproved} runs in its OWN
+	 * transaction (REQUIRES_NEW), so its failure never poisons the caller's commit.
+	 * A pure Mockito test can't exercise the real transaction manager, so we pin
+	 * the propagation contract here; removing REQUIRES_NEW reintroduces the bug.
+	 */
+	@Test
+	void executeApproved_isRequiresNew() throws NoSuchMethodException {
+		org.springframework.transaction.annotation.Transactional tx =
+				StudentImportService.class
+						.getMethod("executeApproved", UUID.class, ServerOperation.class)
+						.getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+		org.junit.jupiter.api.Assertions.assertNotNull(tx,
+				"executeApproved must be @Transactional");
+		assertEquals(org.springframework.transaction.annotation.Propagation.REQUIRES_NEW,
+				tx.propagation(),
+				"executeApproved must run in its own transaction so an import failure "
+						+ "does not mark the approval transaction rollback-only (review H1)");
+	}
 }

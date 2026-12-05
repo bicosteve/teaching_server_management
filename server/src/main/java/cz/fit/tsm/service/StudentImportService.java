@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -104,8 +105,15 @@ public class StudentImportService {
 	 * Executes an approved IMPORT_STUDENTS operation: creates/updates and enrols
 	 * each validated row, issuing a one-time set-password link per new student.
 	 * One failing row is reported as ERROR without rolling back the batch.
+	 *
+	 * <p>Runs in its OWN transaction ({@code REQUIRES_NEW}) so that if this method
+	 * throws (e.g. a malformed payload), the caller's approval transaction is not
+	 * marked rollback-only — {@code ServerOperationService.approve} can then catch
+	 * the failure and persist a FAILED operation instead of hitting an
+	 * {@code UnexpectedRollbackException} on commit. Per-row work still runs in its
+	 * own nested {@code REQUIRES_NEW} transaction via {@link StudentRowImporter}.
 	 */
-	@Transactional
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	public ImportExecutionResult executeApproved(UUID courseId, ServerOperation operation) {
 		List<ParsedStudentRow> validRows = StudentImportPayload.decodeRows(operation.getPayload());
 		List<RowError> parseErrors = StudentImportPayload.decodeErrors(operation.getPayload());
