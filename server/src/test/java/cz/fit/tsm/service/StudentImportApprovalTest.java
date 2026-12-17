@@ -66,26 +66,26 @@ class StudentImportApprovalTest {
 		when(enrollmentRepository.existsByCourseIdAndStudentId(any(), any())).thenReturn(false);
 		when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 		when(tokenService.issueFor(any())).thenAnswer(inv ->
-				new PasswordResetToken(inv.getArgument(0), "tok-" + inv.getArgument(0),
-						java.time.Instant.now().plusSeconds(3600)));
+			new PasswordResetToken(inv.getArgument(0), "tok-" + inv.getArgument(0),
+				java.time.Instant.now().plusSeconds(3600)));
 		when(tokenService.setPasswordUrl(anyString()))
-				.thenAnswer(inv -> "http://localhost:8080/set-password?token=" + inv.getArgument(0));
+			.thenAnswer(inv -> "http://localhost:8080/set-password?token=" + inv.getArgument(0));
 
 		StudentRowImporter rowImporter = new StudentRowImporter(
-				userRepository, enrollmentRepository, passwordEncoder, tokenService);
+			userRepository, enrollmentRepository, passwordEncoder, tokenService);
 		service = new StudentImportService(rowImporter, Mockito.mock(CourseRepository.class),
-				new StudentCsvParser(), Mockito.mock(ServerOperationRepository.class), operationCourseRepository);
+			new StudentCsvParser(), Mockito.mock(ServerOperationRepository.class), operationCourseRepository);
 	}
 
 	private ServerOperation pendingImportOp(ParsedStudentCsv parsed) {
 		Map<String, Object> payload = StudentImportPayload.encode(parsed);
 		return new ServerOperation(ServerOperationType.IMPORT_STUDENTS, payload,
-				ServerOperationStatus.APPROVED, UUID.randomUUID());
+			ServerOperationStatus.APPROVED, UUID.randomUUID());
 	}
 
 	private static User existing(String admissionNumber, String email, String username) {
 		User u = new User("Old", "Name", email, "$2a$10$oldhasholdhasholdhasholdhasholdhasholdhasholdha",
-				UserRole.STUDENT, username, UserStatus.ACTIVE, admissionNumber, "2020");
+			UserRole.STUDENT, username, UserStatus.ACTIVE, admissionNumber, "2020");
 		setId(u, UUID.randomUUID());
 		return u;
 	}
@@ -104,11 +104,11 @@ class StudentImportApprovalTest {
 	@Test
 	void executeApproved_createsUsersAndIssuesLinks() {
 		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
-				new ParsedStudentRow(1, "Ann", "Lee", "A100", "ann@x.com", "ann", "2024"),
-				new ParsedStudentRow(2, "Bo", "Ng", "A101", "bo@x.com", "bo", "2024")), List.of());
+			new ParsedStudentRow(1, "Ann", "Lee", "A100", "ann@x.com", "ann", "2024"),
+			new ParsedStudentRow(2, "Bo", "Ng", "A101", "bo@x.com", "bo", "2024")), List.of());
 
 		StudentImportService.ImportExecutionResult result =
-				service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+			service.executeApproved(COURSE_ID, pendingImportOp(parsed));
 
 		assertEquals(2, result.response().created());
 		assertEquals(2, result.credentials().size());
@@ -123,19 +123,19 @@ class StudentImportApprovalTest {
 		// Review Focus: one login is now taken by a DIFFERENT user between upload
 		// and approval. That row errors; the other still imports; batch not rolled back.
 		when(userRepository.findByUsernameIgnoreCase("taken"))
-				.thenReturn(Optional.of(existing("A900", "other@x.com", "Taken")));
+			.thenReturn(Optional.of(existing("A900", "other@x.com", "Taken")));
 
 		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
-				new ParsedStudentRow(1, "Ann", "Lee", "A100", "ann@x.com", "taken", "2024"),
-				new ParsedStudentRow(2, "Bo", "Ng", "A101", "bo@x.com", "bo", "2024")), List.of());
+			new ParsedStudentRow(1, "Ann", "Lee", "A100", "ann@x.com", "taken", "2024"),
+			new ParsedStudentRow(2, "Bo", "Ng", "A101", "bo@x.com", "bo", "2024")), List.of());
 
 		StudentImportService.ImportExecutionResult result =
-				service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+			service.executeApproved(COURSE_ID, pendingImportOp(parsed));
 
 		assertEquals(1, result.response().created());
 		assertEquals(1, result.response().errors());
 		assertEquals(ImportOutcome.ERROR, result.response().rows().stream()
-				.filter(r -> r.rowNumber() == 1).findFirst().orElseThrow().outcome());
+			.filter(r -> r.rowNumber() == 1).findFirst().orElseThrow().outcome());
 		assertEquals(1, result.credentials().size());
 	}
 
@@ -143,16 +143,59 @@ class StudentImportApprovalTest {
 	void executeApproved_reportsEnrolledForExistingUser() {
 		// Identity matches on admission_number A100; the login may change on re-import.
 		when(userRepository.findByAdmissionNumber("A100"))
-				.thenReturn(Optional.of(existing("A100", "sam@x.com", "oldlogin")));
+			.thenReturn(Optional.of(existing("A100", "sam@x.com", "oldlogin")));
 
 		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
-				new ParsedStudentRow(1, "Sam", "Student", "A100", "sam@x.com", "newlogin", "2024")), List.of());
+			new ParsedStudentRow(1, "Sam", "Student", "A100", "sam@x.com", "newlogin", "2024")), List.of());
 
 		StudentImportService.ImportExecutionResult result =
-				service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+			service.executeApproved(COURSE_ID, pendingImportOp(parsed));
 
 		assertEquals(0, result.response().created());
 		assertEquals(1, result.response().updated());
 		assertEquals(0, result.credentials().size());
+	}
+
+	/**
+	 * Verifies that approving an IMPORT_STUDENTS operation does NOT execute the
+	 * import server-side — no users are created and StudentImportService is not
+	 * called. The import moves to the feedback-success path in a later task.
+	 */
+	@Test
+	void approve_doesNotCreateUsers() {
+		ServerOperationRepository opRepo = Mockito.mock(ServerOperationRepository.class);
+		ServerOperationCourseRepository opCourseRepo = Mockito.mock(ServerOperationCourseRepository.class);
+		CourseRepository courseRepo = Mockito.mock(CourseRepository.class);
+		UserRepository userRepo = Mockito.mock(UserRepository.class);
+		StudentImportService importService = Mockito.mock(StudentImportService.class);
+
+		UUID opId = UUID.randomUUID();
+		UUID adminId = UUID.randomUUID();
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.IMPORT_STUDENTS, Map.of(),
+				ServerOperationStatus.PENDING, UUID.randomUUID());
+		setIdViaReflection(op, opId);
+
+		when(opRepo.findById(opId)).thenReturn(Optional.of(op));
+		when(opCourseRepo.findByOperationId(opId)).thenReturn(Optional.empty());
+
+		ServerOperationService svc = new ServerOperationService(
+				opRepo, opCourseRepo, courseRepo, userRepo, importService);
+
+		svc.approve(opId, adminId);
+
+		assertEquals(ServerOperationStatus.APPROVED, op.getStatus());
+		verify(userRepo, never()).save(any(User.class));
+		verify(importService, never()).executeApproved(any(), any());
+	}
+
+	private static void setIdViaReflection(Object target, UUID id) {
+		try {
+			java.lang.reflect.Field f = target.getClass().getDeclaredField("id");
+			f.setAccessible(true);
+			f.set(target, id);
+		} catch (ReflectiveOperationException e) {
+			throw new RuntimeException(e);
+		}
 	}
 }

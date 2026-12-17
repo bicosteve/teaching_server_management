@@ -96,44 +96,8 @@ public class ServerOperationService {
 		assertPending(operation);
 		operation.markApproved(adminId);
 		serverOperationRepository.save(operation);
-		if (operation.getType() == ServerOperationType.IMPORT_STUDENTS) {
-			executeStudentImport(operationId, operation);
-		}
-		else {
-			syncLinkedCourseStatus(operationId, CourseStatus.APPROVED);
-		}
+		syncLinkedCourseStatus(operationId, CourseStatus.APPROVED);
 		log.info("approve: op={} admin={} type={}", operationId, adminId, operation.getType());
-	}
-
-	/**
-	 * Runs an approved student import server-side immediately (unlike course ops,
-	 * which an external agent executes and reports back). The issued set-password
-	 * links are encoded into the operation's executionResult for the teacher's
-	 * download; a failure marks the operation FAILED rather than propagating.
-	 */
-	private void executeStudentImport(UUID operationId, ServerOperation operation) {
-		UUID courseId = linkedCourseId(operationId);
-		if (courseId == null) {
-			operation.markFailed("No linked course for import");
-			serverOperationRepository.save(operation);
-			return;
-		}
-		try {
-			StudentImportService.ImportExecutionResult result =
-					studentImportService.executeApproved(courseId, operation);
-			operation.markCompleted(IssuedCredentialCodec.encode(result.credentials()));
-		}
-		catch (RuntimeException ex) {
-			log.warn("executeStudentImport: op={} failed: {}", operation.getId(), ex.toString());
-			operation.markFailed("Import execution failed");
-		}
-		serverOperationRepository.save(operation);
-	}
-
-	private UUID linkedCourseId(UUID operationId) {
-		return serverOperationCourseRepository.findByOperationId(operationId)
-				.map(ServerOperationCourse::getCourseId)
-				.orElse(null);
 	}
 
 	@Transactional
