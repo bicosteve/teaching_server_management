@@ -219,6 +219,51 @@ class ServerOperationFeedbackTest {
 	}
 
 	/**
+	 * (b-1) Null provisionedLogins on the success feedback path must mean "import
+	 * nobody", never "import all". The no-filter (null-means-all) overload is
+	 * reserved for the 2-arg test-only callers.
+	 */
+	@Test
+	void feedbackSuccess_nullProvisionedLogins_importsNobody() {
+		// Given: approved IMPORT_STUDENTS op with rows for "a" and "b"
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+			new ParsedStudentRow(1, "Alice", "A", "A001", "a@x.com", "a", "2024"),
+			new ParsedStudentRow(2, "Bob", "B", "A002", "b@x.com", "b", "2024")),
+			List.of());
+		Map<String, Object> payload = StudentImportPayload.encode(parsed);
+
+		ServerOperation op = new ServerOperation(
+			ServerOperationType.IMPORT_STUDENTS, payload,
+			ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		Course course = new Course(UUID.randomUUID(), "Course", "D", "2024", CourseStatus.APPROVED);
+		setIdViaReflection(course, COURSE_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		// Stub with any() — current code passes null; after the fix, executeApproved
+		// will be called with an empty list, so match any() for the stub.
+		when(studentImportService.executeApproved(any(), any(), any()))
+				.thenReturn(new StudentImportService.ImportExecutionResult(
+						new StudentImportResultResponse(0, 0, 0, 0, 0, List.of()),
+						List.of()));
+
+		// When: client reports success but sends no provisionedLogins (null)
+		service.reportExecutionFeedback(OP_ID, true, null, null);
+
+		// Then: executeApproved was called with an EMPTY (non-null) collection, not null
+		verify(studentImportService).executeApproved(eq(COURSE_ID), eq(op),
+				argThat((Collection<String> c) -> c != null && c.isEmpty()));
+
+		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+	}
+
+	/**
 	 * (c) Failure feedback must NOT trigger any import — no users, no
 	 * executeApproved call, and the op is marked FAILED.
 	 */

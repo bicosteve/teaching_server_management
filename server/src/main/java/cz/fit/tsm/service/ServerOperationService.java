@@ -123,7 +123,10 @@ public class ServerOperationService {
 						throw new IllegalStateException("IMPORT_STUDENTS operation " + operationId + " has no linked course");
 					}
 					UUID courseId = course.getId();
-					var importResult = studentImportService.executeApproved(courseId, operation, provisionedLogins);
+					// On the feedback path a missing provisionedLogins must import NOBODY, not everybody —
+			// null-means-all is reserved for the no-filter overload. Coerce to empty so the filter always runs.
+			List<String> effectiveLogins = provisionedLogins != null ? provisionedLogins : List.of();
+			var importResult = studentImportService.executeApproved(courseId, operation, effectiveLogins);
 					operation.markCompleted(IssuedCredentialCodec.encode(importResult.credentials()));
 				}
 				catch (RuntimeException ex) {
