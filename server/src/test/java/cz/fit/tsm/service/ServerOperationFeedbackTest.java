@@ -58,6 +58,7 @@ class ServerOperationFeedbackTest {
 	private CourseRepository courseRepository;
 	private UserRepository userRepository;
 	private StudentImportService studentImportService;
+	private TeamImportService teamImportService;
 	private TeamProvisioningView teamProvisioningView;
 	private ServerOperationService service;
 
@@ -69,6 +70,7 @@ class ServerOperationFeedbackTest {
 		courseRepository = Mockito.mock(CourseRepository.class);
 		userRepository = Mockito.mock(UserRepository.class);
 		studentImportService = Mockito.mock(StudentImportService.class);
+		teamImportService = Mockito.mock(TeamImportService.class);
 		teamProvisioningView = Mockito.mock(TeamProvisioningView.class);
 
 		service = new ServerOperationService(
@@ -78,6 +80,7 @@ class ServerOperationFeedbackTest {
 			courseRepository,
 			userRepository,
 			studentImportService,
+			teamImportService,
 			teamProvisioningView);
 	}
 

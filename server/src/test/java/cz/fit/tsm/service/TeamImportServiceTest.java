@@ -32,6 +32,7 @@ import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.TeamMembershipRepository;
 import cz.fit.tsm.repository.TeamRepository;
+import cz.fit.tsm.repository.UserRepository;
 import cz.fit.tsm.service.csv.TeamCsvParser;
 
 /**
@@ -52,6 +53,7 @@ class TeamImportServiceTest {
 	private ServerOperationProjectRepository operationProjectRepository;
 	private TeamRepository teamRepository;
 	private TeamMembershipRepository teamMembershipRepository;
+	private UserRepository userRepository;
 	private TeamImportService service;
 
 	@BeforeEach
@@ -62,6 +64,7 @@ class TeamImportServiceTest {
 		operationProjectRepository = Mockito.mock(ServerOperationProjectRepository.class);
 		teamRepository = Mockito.mock(TeamRepository.class);
 		teamMembershipRepository = Mockito.mock(TeamMembershipRepository.class);
+		userRepository = Mockito.mock(UserRepository.class);
 
 		when(projectRepository.findById(PROJECT_ID))
 				.thenReturn(Optional.of(new Project(COURSE_ID, "Semestral project", "TEAM")));
@@ -70,7 +73,8 @@ class TeamImportServiceTest {
 		when(operationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
 
 		service = new TeamImportService(projectRepository, courseRepository, new TeamCsvParser(),
-				operationRepository, operationProjectRepository);
+				operationRepository, operationProjectRepository, userRepository,
+				teamRepository, teamMembershipRepository);
 	}
 
 	private static InputStream csv(String content) {

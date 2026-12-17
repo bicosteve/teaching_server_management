@@ -43,6 +43,7 @@ public class ServerOperationService {
 	private final CourseRepository courseRepository;
 	private final UserRepository userRepository;
 	private final StudentImportService studentImportService;
+	private final TeamImportService teamImportService;
 	private final TeamProvisioningView teamProvisioningView;
 
 	public ServerOperationService(ServerOperationRepository serverOperationRepository,
@@ -51,6 +52,7 @@ public class ServerOperationService {
 			CourseRepository courseRepository,
 			UserRepository userRepository,
 			StudentImportService studentImportService,
+			TeamImportService teamImportService,
 			TeamProvisioningView teamProvisioningView) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
@@ -58,6 +60,7 @@ public class ServerOperationService {
 		this.courseRepository = courseRepository;
 		this.userRepository = userRepository;
 		this.studentImportService = studentImportService;
+		this.teamImportService = teamImportService;
 		this.teamProvisioningView = teamProvisioningView;
 	}
 
@@ -141,6 +144,23 @@ public class ServerOperationService {
 					log.error("reportExecutionFeedback: import execution failed for op={}: {}", operationId, ex.toString());
 					operation.markFailed("Import execution failed: " + ex.getMessage());
 					syncLinkedCourseStatus(operationId, CourseStatus.FAILED);
+				}
+			}
+			else if (operation.getType() == ServerOperationType.IMPORT_TEAMS) {
+				try {
+					UUID projectId = serverOperationProjectRepository.findByOperationId(operationId)
+							.map(ServerOperationProject::getProjectId)
+							.orElseThrow(() -> new IllegalStateException(
+									"IMPORT_TEAMS operation " + operationId + " has no linked project"));
+					// Same null-means-nobody coercion as IMPORT_STUDENTS: on the feedback path a
+					// missing provisionedLogins must import NOBODY, not everybody.
+					List<String> effectiveLogins = provisionedLogins != null ? provisionedLogins : List.of();
+					teamImportService.executeApproved(projectId, operation, effectiveLogins);
+					operation.markCompleted(result);
+				}
+				catch (RuntimeException ex) {
+					log.error("reportExecutionFeedback: team import execution failed for op={}: {}", operationId, ex.toString());
+					operation.markFailed("Import execution failed: " + ex.getMessage());
 				}
 			}
 			else {

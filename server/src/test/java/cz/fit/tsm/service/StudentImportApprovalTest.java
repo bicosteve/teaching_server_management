@@ -170,6 +170,7 @@ class StudentImportApprovalTest {
 		CourseRepository courseRepo = Mockito.mock(CourseRepository.class);
 		UserRepository userRepo = Mockito.mock(UserRepository.class);
 		StudentImportService importService = Mockito.mock(StudentImportService.class);
+		TeamImportService teamImportService = Mockito.mock(TeamImportService.class);
 		TeamProvisioningView teamProvisioningView = Mockito.mock(TeamProvisioningView.class);
 
 		UUID opId = UUID.randomUUID();
@@ -183,7 +184,8 @@ class StudentImportApprovalTest {
 		when(opCourseRepo.findByOperationId(opId)).thenReturn(Optional.empty());
 
 		ServerOperationService svc = new ServerOperationService(
-				opRepo, opCourseRepo, opProjectRepo, courseRepo, userRepo, importService, teamProvisioningView);
+				opRepo, opCourseRepo, opProjectRepo, courseRepo, userRepo, importService, teamImportService,
+				teamProvisioningView);
 
 		svc.approve(opId, adminId);
 
