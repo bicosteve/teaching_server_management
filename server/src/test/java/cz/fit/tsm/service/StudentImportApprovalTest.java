@@ -189,6 +189,39 @@ class StudentImportApprovalTest {
 		verify(importService, never()).executeApproved(any(), any());
 	}
 
+	/**
+	 * Verifies that the 3-arg executeApproved overload only imports rows whose
+	 * login is in the provisionedLogins set; unprovisioned logins are recorded
+	 * as ERROR and never reach the row importer (no User save).
+	 */
+	@Test
+	void executeApproved_provisionedFilter_skipsUnprovisionedLogin() {
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+			new ParsedStudentRow(1, "Ann", "Lee", "A100", "ann@x.com", "ann", "2024"),
+			new ParsedStudentRow(2, "Bo", "Ng", "A101", "bo@x.com", "bo", "2024")), List.of());
+
+		StudentImportService.ImportExecutionResult result =
+			service.executeApproved(COURSE_ID, pendingImportOp(parsed), List.of("ann"));
+
+		// Only Ann was created, Bo was skipped
+		assertEquals(1, result.response().created());
+		assertEquals(1, result.response().errors());
+		assertEquals(1, result.credentials().size());
+		assertEquals("ann", result.credentials().get(0).login());
+		assertTrue(result.credentials().get(0).setPasswordUrl().contains("/set-password?token="));
+
+		// Exactly one User save (Ann only)
+		verify(userRepository, Mockito.times(1)).save(any(User.class));
+
+		// Bo's row is ERROR with the notProvisioned messageKey
+		var boRow = result.response().rows().stream()
+			.filter(r -> r.rowNumber() == 2)
+			.findFirst().orElseThrow();
+		assertEquals(ImportOutcome.ERROR, boRow.outcome());
+		assertEquals("c5.import.row.notProvisioned", boRow.messageKey());
+		assertEquals("bo", boRow.login());
+	}
+
 	private static void setIdViaReflection(Object target, UUID id) {
 		try {
 			java.lang.reflect.Field f = target.getClass().getDeclaredField("id");

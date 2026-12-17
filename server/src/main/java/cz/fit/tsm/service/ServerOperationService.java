@@ -118,7 +118,11 @@ public class ServerOperationService {
 		if (success) {
 			if (operation.getType() == ServerOperationType.IMPORT_STUDENTS) {
 				try {
-					UUID courseId = linkedCourse(operationId).getId();
+					Course course = linkedCourse(operationId);
+					if (course == null) {
+						throw new IllegalStateException("IMPORT_STUDENTS operation " + operationId + " has no linked course");
+					}
+					UUID courseId = course.getId();
 					var importResult = studentImportService.executeApproved(courseId, operation, provisionedLogins);
 					operation.markCompleted(IssuedCredentialCodec.encode(importResult.credentials()));
 				}
