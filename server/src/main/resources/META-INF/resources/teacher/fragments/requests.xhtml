@@ -20,7 +20,7 @@
 
 			<p:column headerText="#{msg['teacher.requests.type']}" style="width:20%">
 				<span class="block overflow-hidden white-space-nowrap text-overflow-ellipsis text-sm font-normal"
-					title="#{operation.type()}">#{operation.type()}</span>
+					title="#{msg['operation.type.'.concat(operation.type().name())]}">#{msg['operation.type.'.concat(operation.type().name())]}</span>
 			</p:column>
 			<p:column headerText="#{msg['teacher.requests.target']}" style="width:32%">
 				<span class="block overflow-hidden white-space-nowrap text-overflow-ellipsis text-sm font-normal text-color-secondary"
@@ -74,7 +74,7 @@
 		<h:panelGroup layout="block" styleClass="flex flex-column gap-3"
 			rendered="#{teacherRequestsBean.selected ne null}">
 			<div class="flex align-items-center justify-content-between gap-2 flex-wrap">
-				<span class="text-sm font-medium">#{teacherRequestsBean.selected.type()}</span>
+				<span class="text-sm font-medium">#{msg['operation.type.'.concat(teacherRequestsBean.selected.type().name())]}</span>
 				<span title="#{msg[teacherRequestsBean.selected.statusTooltipKey()]}">
 					<p:tag value="#{teacherRequestsBean.selected.status()}"
 						severity="#{teacherRequestsBean.selected.statusSeverity()}"/>

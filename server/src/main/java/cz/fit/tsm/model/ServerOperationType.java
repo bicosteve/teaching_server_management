@@ -3,5 +3,6 @@ package cz.fit.tsm.model;
 public enum ServerOperationType {
 	CREATE_COURSE,
 	UPDATE_COURSE,
-	DELETE_COURSE
+	DELETE_COURSE,
+	IMPORT_STUDENTS
 }

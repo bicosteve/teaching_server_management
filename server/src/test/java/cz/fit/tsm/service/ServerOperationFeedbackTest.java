@@ -1,0 +1,326 @@
+package cz.fit.tsm.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import cz.fit.tsm.dto.ImportOutcome;
+import cz.fit.tsm.dto.IssuedCredential;
+import cz.fit.tsm.dto.StudentImportResultResponse;
+import cz.fit.tsm.dto.StudentImportRowOutcome;
+import cz.fit.tsm.model.Course;
+import cz.fit.tsm.model.CourseStatus;
+import cz.fit.tsm.model.ServerOperation;
+import cz.fit.tsm.model.ServerOperationCourse;
+import cz.fit.tsm.model.ServerOperationStatus;
+import cz.fit.tsm.model.ServerOperationType;
+import cz.fit.tsm.repository.CourseRepository;
+import cz.fit.tsm.repository.ServerOperationCourseRepository;
+import cz.fit.tsm.repository.ServerOperationRepository;
+import cz.fit.tsm.repository.UserRepository;
+import cz.fit.tsm.service.csv.ParsedStudentCsv;
+import cz.fit.tsm.service.csv.ParsedStudentRow;
+
+/**
+ * Tests for execution feedback on {@link ServerOperationService}.
+ * Task 3: provisionedLogins parameter is threaded through but ignored for non-import ops.
+ * Task 4: import-specific feedback tests — users created only for client-provisioned logins.
+ */
+class ServerOperationFeedbackTest {
+
+	private static final UUID OP_ID = UUID.randomUUID();
+	private static final UUID COURSE_ID = UUID.randomUUID();
+	private static final UUID ADMIN_ID = UUID.randomUUID();
+
+	private ServerOperationRepository serverOperationRepository;
+	private ServerOperationCourseRepository serverOperationCourseRepository;
+	private CourseRepository courseRepository;
+	private UserRepository userRepository;
+	private StudentImportService studentImportService;
+	private ServerOperationService service;
+
+	@BeforeEach
+	void setUp() {
+		serverOperationRepository = Mockito.mock(ServerOperationRepository.class);
+		serverOperationCourseRepository = Mockito.mock(ServerOperationCourseRepository.class);
+		courseRepository = Mockito.mock(CourseRepository.class);
+		userRepository = Mockito.mock(UserRepository.class);
+		studentImportService = Mockito.mock(StudentImportService.class);
+
+		service = new ServerOperationService(
+			serverOperationRepository,
+			serverOperationCourseRepository,
+			courseRepository,
+			userRepository,
+			studentImportService);
+	}
+
+	private ServerOperation approvedCreateCourseOp() {
+		ServerOperation op = new ServerOperation(
+			ServerOperationType.CREATE_COURSE,
+			Map.of(),
+			ServerOperationStatus.APPROVED,
+			UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+		return op;
+	}
+
+	private static void setIdViaReflection(Object target, UUID id) {
+		try {
+			java.lang.reflect.Field f = target.getClass().getDeclaredField("id");
+			f.setAccessible(true);
+			f.set(target, id);
+		} catch (ReflectiveOperationException e) {
+			throw new RuntimeException(e);
+		}
+	}
+
+	@Test
+	void feedback_nonImport_ignoresProvisionedLogins() {
+		// Given: an approved CREATE_COURSE operation with a linked course
+		ServerOperation op = approvedCreateCourseOp();
+		Course course = new Course(UUID.randomUUID(), "Test Course", "Desc", "2024", CourseStatus.APPROVED);
+		setIdViaReflection(course, COURSE_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+			.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(courseRepository.save(any(Course.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		// When: feedback with provisionedLogins (should be ignored for non-import)
+		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("ignored"));
+
+		// Then: operation is COMPLETED and course is marked synced
+		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+		assertEquals("ok", op.getExecutionResult());
+		assertEquals(CourseStatus.SYNCED, course.getStatus());
+		verify(courseRepository).save(course);
+	}
+
+	// ─── Task 4: Import-specific feedback tests ───
+
+	/**
+	 * (a) Only provisioned logins get imported. The client says it provisioned
+	 * "a" but not "b"; the server must call executeApproved with that filter,
+	 * and the executionResult must contain credentials for "a" only.
+	 */
+	@Test
+	void feedbackSuccess_createsUsersOnlyForProvisionedLogins() {
+		// Given: approved IMPORT_STUDENTS op with rows for "a" and "b"
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+			new ParsedStudentRow(1, "Alice", "A", "A001", "a@x.com", "a", "2024"),
+			new ParsedStudentRow(2, "Bob", "B", "A002", "b@x.com", "b", "2024")),
+			List.of());
+		Map<String, Object> payload = StudentImportPayload.encode(parsed);
+
+		ServerOperation op = new ServerOperation(
+			ServerOperationType.IMPORT_STUDENTS, payload,
+			ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		Course course = new Course(UUID.randomUUID(), "Course", "D", "2024", CourseStatus.APPROVED);
+		setIdViaReflection(course, COURSE_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+			.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		// Stub the import to return credentials for "a" only (matching provisioned set)
+		IssuedCredential credA = new IssuedCredential("a", "http://localhost/set?a");
+		StudentImportService.ImportExecutionResult importResult =
+			new StudentImportService.ImportExecutionResult(
+				new StudentImportResultResponse(1, 0, 0, 0, 0, List.of(
+					new StudentImportRowOutcome(1, ImportOutcome.CREATED, "ok", "a"))),
+				List.of(credA));
+		when(studentImportService.executeApproved(eq(COURSE_ID), any(ServerOperation.class),
+			argThat((Collection<String> c) -> c != null && c.contains("a") && !c.contains("b"))))
+			.thenReturn(importResult);
+
+		// When: client reports it only provisioned "a"
+		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a"));
+
+		// Then: executeApproved was called with the filtered provisioned logins
+		verify(studentImportService).executeApproved(eq(COURSE_ID), eq(op),
+			argThat((Collection<String> c) -> c.contains("a") && !c.contains("b")));
+
+		// Op is COMPLETED
+		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+
+		// executionResult encodes credentials for "a" only
+		List<IssuedCredential> decoded = IssuedCredentialCodec.decode(op.getExecutionResult());
+		assertEquals(1, decoded.size());
+		assertEquals("a", decoded.get(0).login());
+	}
+
+	/**
+	 * (b) A per-row ERROR outcome (not a thrown exception) still results in a
+	 * COMPLETED operation — the endpoint must not 500 or mark FAILED.
+	 */
+	@Test
+	void feedbackSuccess_perRowErrorStillCompletes() {
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+			new ParsedStudentRow(1, "Alice", "A", "A001", "a@x.com", "a", "2024"),
+			new ParsedStudentRow(2, "Bob", "B", "A002", "b@x.com", "b", "2024")),
+			List.of());
+		Map<String, Object> payload = StudentImportPayload.encode(parsed);
+
+		ServerOperation op = new ServerOperation(
+			ServerOperationType.IMPORT_STUDENTS, payload,
+			ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		Course course = new Course(UUID.randomUUID(), "Course", "D", "2024", CourseStatus.APPROVED);
+		setIdViaReflection(course, COURSE_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+			.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		// Stub: row "a" errored (ImportOutcome.ERROR), row "b" was created
+		StudentImportService.ImportExecutionResult importResult =
+			new StudentImportService.ImportExecutionResult(
+				new StudentImportResultResponse(1, 0, 0, 0, 1, List.of(
+					new StudentImportRowOutcome(1, ImportOutcome.ERROR, "some.error", "a"),
+					new StudentImportRowOutcome(2, ImportOutcome.CREATED, "ok", "b"))),
+				List.of(new IssuedCredential("b", "http://localhost/set?b")));
+		when(studentImportService.executeApproved(any(), any(), any())).thenReturn(importResult);
+
+		// When
+		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a", "b"));
+
+		// Then: op is COMPLETED (not FAILED), no exception propagated
+		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+	}
+
+	/**
+	 * (b-1) Null provisionedLogins on the success feedback path must mean "import
+	 * nobody", never "import all". The no-filter (null-means-all) overload is
+	 * reserved for the 2-arg test-only callers.
+	 */
+	@Test
+	void feedbackSuccess_nullProvisionedLogins_importsNobody() {
+		// Given: approved IMPORT_STUDENTS op with rows for "a" and "b"
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+			new ParsedStudentRow(1, "Alice", "A", "A001", "a@x.com", "a", "2024"),
+			new ParsedStudentRow(2, "Bob", "B", "A002", "b@x.com", "b", "2024")),
+			List.of());
+		Map<String, Object> payload = StudentImportPayload.encode(parsed);
+
+		ServerOperation op = new ServerOperation(
+			ServerOperationType.IMPORT_STUDENTS, payload,
+			ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		Course course = new Course(UUID.randomUUID(), "Course", "D", "2024", CourseStatus.APPROVED);
+		setIdViaReflection(course, COURSE_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		// Stub with any() — current code passes null; after the fix, executeApproved
+		// will be called with an empty list, so match any() for the stub.
+		when(studentImportService.executeApproved(any(), any(), any()))
+				.thenReturn(new StudentImportService.ImportExecutionResult(
+						new StudentImportResultResponse(0, 0, 0, 0, 0, List.of()),
+						List.of()));
+
+		// When: client reports success but sends no provisionedLogins (null)
+		service.reportExecutionFeedback(OP_ID, true, null, null);
+
+		// Then: executeApproved was called with an EMPTY (non-null) collection, not null
+		verify(studentImportService).executeApproved(eq(COURSE_ID), eq(op),
+				argThat((Collection<String> c) -> c != null && c.isEmpty()));
+
+		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+	}
+
+	/**
+	 * (c) Failure feedback must NOT trigger any import — no users, no
+	 * executeApproved call, and the op is marked FAILED.
+	 */
+	@Test
+	void feedbackFailure_marksFailed_noUsers() {
+		ServerOperation op = new ServerOperation(
+			ServerOperationType.IMPORT_STUDENTS, Map.of(),
+			ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		// When: failure feedback
+		service.reportExecutionFeedback(OP_ID, false, "useradd failed", null);
+
+		// Then: op FAILED, no import
+		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
+		verify(studentImportService, never()).executeApproved(any(), any(), any());
+	}
+
+	/**
+	 * (d) A PENDING (not-approved) IMPORT_STUDENTS op must be rejected with
+	 * 409 CONFLICT — the existing assertApproved guard must still fire.
+	 */
+	@Test
+	void feedbackOnNonApprovedImport_rejected() {
+		ServerOperation op = new ServerOperation(
+			ServerOperationType.IMPORT_STUDENTS, Map.of(),
+			ServerOperationStatus.PENDING, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+
+		// When
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+			() -> service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a")));
+
+		// Then: 409 CONFLICT
+		assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+		verify(studentImportService, never()).executeApproved(any(), any(), any());
+	}
+
+	/**
+	 * (e) Regression guard: the 3-arg executeApproved overload must be
+	 * @Transactional(propagation = REQUIRES_NEW) so that an import failure
+	 * during feedback does not mark the feedback transaction rollback-only.
+	 */
+	@Test
+	void executeApproved_isRequiresNew() throws Exception {
+		java.lang.reflect.Method method = StudentImportService.class.getDeclaredMethod(
+			"executeApproved", UUID.class, ServerOperation.class, Collection.class);
+		Transactional tx = method.getAnnotation(Transactional.class);
+		if (tx == null) {
+			throw new AssertionError("executeApproved(UUID,ServerOperation,Collection) is missing @Transactional");
+		}
+		assertEquals(Propagation.REQUIRES_NEW, tx.propagation(),
+			"executeApproved(UUID,ServerOperation,Collection) must use REQUIRES_NEW propagation");
+	}
+}

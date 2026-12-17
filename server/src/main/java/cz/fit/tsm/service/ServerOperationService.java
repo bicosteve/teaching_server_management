@@ -39,15 +39,18 @@ public class ServerOperationService {
 	private final ServerOperationCourseRepository serverOperationCourseRepository;
 	private final CourseRepository courseRepository;
 	private final UserRepository userRepository;
+	private final StudentImportService studentImportService;
 
 	public ServerOperationService(ServerOperationRepository serverOperationRepository,
 			ServerOperationCourseRepository serverOperationCourseRepository,
 			CourseRepository courseRepository,
-			UserRepository userRepository) {
+			UserRepository userRepository,
+			StudentImportService studentImportService) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
 		this.courseRepository = courseRepository;
 		this.userRepository = userRepository;
+		this.studentImportService = studentImportService;
 	}
 
 	@Transactional(readOnly = true)
@@ -94,7 +97,7 @@ public class ServerOperationService {
 		operation.markApproved(adminId);
 		serverOperationRepository.save(operation);
 		syncLinkedCourseStatus(operationId, CourseStatus.APPROVED);
-		log.info("approve: op={} admin={}", operationId, adminId);
+		log.info("approve: op={} admin={} type={}", operationId, adminId, operation.getType());
 	}
 
 	@Transactional
@@ -108,13 +111,34 @@ public class ServerOperationService {
 	}
 
 	@Transactional
-	public ServerOperationResponse reportExecutionFeedback(UUID operationId, boolean success, String executionResult) {
+	public ServerOperationResponse reportExecutionFeedback(UUID operationId, boolean success, String executionResult, List<String> provisionedLogins) {
 		ServerOperation operation = require(operationId);
 		assertApproved(operation);
 		String result = blankToNull(executionResult);
 		if (success) {
-			operation.markCompleted(result);
-			applySuccessfulExecution(operation);
+			if (operation.getType() == ServerOperationType.IMPORT_STUDENTS) {
+				try {
+					Course course = linkedCourse(operationId);
+					if (course == null) {
+						throw new IllegalStateException("IMPORT_STUDENTS operation " + operationId + " has no linked course");
+					}
+					UUID courseId = course.getId();
+					// On the feedback path a missing provisionedLogins must import NOBODY, not everybody —
+			// null-means-all is reserved for the no-filter overload. Coerce to empty so the filter always runs.
+			List<String> effectiveLogins = provisionedLogins != null ? provisionedLogins : List.of();
+			var importResult = studentImportService.executeApproved(courseId, operation, effectiveLogins);
+					operation.markCompleted(IssuedCredentialCodec.encode(importResult.credentials()));
+				}
+				catch (RuntimeException ex) {
+					log.error("reportExecutionFeedback: import execution failed for op={}: {}", operationId, ex.toString());
+					operation.markFailed("Import execution failed: " + ex.getMessage());
+					syncLinkedCourseStatus(operationId, CourseStatus.FAILED);
+				}
+			}
+			else {
+				operation.markCompleted(result);
+				applySuccessfulExecution(operation);
+			}
 		}
 		else {
 			operation.markFailed(result);
@@ -122,7 +146,7 @@ public class ServerOperationService {
 		}
 		serverOperationRepository.save(operation);
 		log.info("reportExecutionFeedback: op={} success={} type={}",
-				operationId, success, operation.getType());
+			operationId, success, operation.getType());
 		return get(operationId);
 	}
 
@@ -192,12 +216,14 @@ public class ServerOperationService {
 		Map<UUID, User> users = userRepository.findAllById(userIds(operations)).stream()
 				.collect(Collectors.toMap(User::getId, Function.identity()));
 		Map<UUID, String> courseNames = loadLinkedCourseNames(operations);
+		Map<UUID, String> courseAcademicYears = loadLinkedCourseAcademicYears(operations);
 		return operations.stream()
 				.map(op -> ServerOperationResponse.from(
 						op,
 						displayName(users.get(op.getRequestedBy())),
 						displayName(users.get(op.getApprovedBy())),
-						courseNames.get(op.getId())))
+						courseNames.get(op.getId()),
+						courseAcademicYears.get(op.getId())))
 				.toList();
 	}
 
@@ -262,6 +288,26 @@ public class ServerOperationService {
 				.collect(Collectors.toMap(
 						ServerOperationCourse::getOperationId,
 						link -> courses.get(link.getCourseId()).getName(),
+						(left, right) -> left));
+	}
+
+	private Map<UUID, String> loadLinkedCourseAcademicYears(Collection<ServerOperation> operations) {
+		if (operations.isEmpty()) {
+			return Map.of();
+		}
+		List<ServerOperationCourse> links = serverOperationCourseRepository.findAllByOperationIdIn(
+				operations.stream().map(ServerOperation::getId).toList());
+		if (links.isEmpty()) {
+			return Map.of();
+		}
+		Map<UUID, Course> courses = courseRepository.findAllById(
+				links.stream().map(ServerOperationCourse::getCourseId).toList()).stream()
+				.collect(Collectors.toMap(Course::getId, Function.identity()));
+		return links.stream()
+				.filter(link -> courses.containsKey(link.getCourseId()))
+				.collect(Collectors.toMap(
+						ServerOperationCourse::getOperationId,
+						link -> courses.get(link.getCourseId()).getAcademicYear(),
 						(left, right) -> left));
 	}
 

@@ -1,7 +1,9 @@
 package cz.fit.tsm.dto;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -10,6 +12,7 @@ import java.util.stream.Collectors;
 import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.model.ServerOperationType;
+import cz.fit.tsm.service.StudentImportPayload;
 
 public record ServerOperationResponse(
 		UUID id,
@@ -37,8 +40,15 @@ public record ServerOperationResponse(
 	}
 
 	public static ServerOperationResponse from(ServerOperation operation, String requestedByName,
-			String approvedByName, String linkedCourseName) {
-		Map<String, Object> payload = Map.copyOf(operation.getPayload());
+			String approvedByName, String linkedCourseName, String linkedCourseAcademicYear) {
+		Map<String, Object> payload = new LinkedHashMap<>(operation.getPayload());
+		if (operation.getType() == ServerOperationType.IMPORT_STUDENTS) {
+			Map<String, Object> provisioning = new LinkedHashMap<>();
+			provisioning.put("name", linkedCourseName);
+			provisioning.put("academic_year", linkedCourseAcademicYear);
+			provisioning.put("students", StudentImportPayload.provisioningStudents(operation.getPayload()));
+			payload.put("provisioning", provisioning);
+		}
 		String target = blankToNull(stringValue(payload.get("previous_name")));
 		if (target == null) {
 			target = blankToNull(linkedCourseName);

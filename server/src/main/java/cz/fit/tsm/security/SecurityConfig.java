@@ -62,6 +62,7 @@ public class SecurityConfig {
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
 				.authorizeHttpRequests(auth -> auth
 						.requestMatchers("/jakarta.faces.resource/**", "/webjars/**", "/login", "/login.xhtml").permitAll()
+						.requestMatchers("/set-password", "/set-password.xhtml").permitAll()
 						.requestMatchers("/not-found", "/not-found.xhtml", "/error").permitAll()
 						.requestMatchers("/forbidden", "/forbidden.xhtml").authenticated()
 						.requestMatchers(HttpMethod.GET, "/", "/index", "/index.xhtml").permitAll()

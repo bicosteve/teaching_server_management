@@ -10,6 +10,7 @@ from operations.handlers.courses import (
 )
 from operations.handlers.files import CourseDirectoryManager
 from operations.handlers.groups import LinuxGroupManager
+from operations.handlers.students import StudentImportHandler
 
 
 class OperationDispatcher:
@@ -25,6 +26,7 @@ class OperationDispatcher:
 			"CREATE_COURSE": CreateCourseHandler(groups, files),
 			"UPDATE_COURSE": UpdateCourseHandler(groups, files),
 			"DELETE_COURSE": DeleteCourseHandler(groups, files),
+			"IMPORT_STUDENTS": StudentImportHandler(),
 		}
 
 	def execute(self, operation: dict[str, Any], *, sudo_password: str) -> dict:

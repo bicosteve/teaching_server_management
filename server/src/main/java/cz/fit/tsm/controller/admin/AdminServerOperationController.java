@@ -56,6 +56,6 @@ public class AdminServerOperationController {
 			@Valid @RequestBody OperationExecutionFeedbackRequest request) {
 		log.info("feedback: admin={} op={} success={}", principal.getId(), operationId, request.success());
 		return serverOperationService.reportExecutionFeedback(
-				operationId, request.success(), request.executionResult());
+				operationId, request.success(), request.executionResult(), request.provisionedLogins());
 	}
 }
