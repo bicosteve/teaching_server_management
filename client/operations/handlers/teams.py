@@ -81,18 +81,29 @@ class TeamImportHandler(OperationHandler):
         failed: list[dict[str, str]] = []
 
         for team in teams:
-            # Only derived group names reach the command line, never raw team_name.
-            group = team_group_name(course_name, academic_year, team["team_name"])
+            team_name = team["team_name"]
 
-            # Idempotent: skip groupadd if the group already exists.
-            group_exists = (
-                run_command(
-                    [GETENT, "group", group], timeout=GROUP_LOOKUP_TIMEOUT
-                ).returncode
-                == 0
-            )
-            if not group_exists:
-                run_sudo([GROUPADD, group], sudo_password)
+            # Per-team isolation: a group-creation ShellCommandError for one
+            # team must not abort the others or discard partial results. A
+            # SudoAuthenticationError is systemic and still re-raises below.
+            try:
+                # Only derived group names reach the command line, never raw team_name.
+                group = team_group_name(course_name, academic_year, team_name)
+
+                # Idempotent: skip groupadd if the group already exists.
+                group_exists = (
+                    run_command(
+                        [GETENT, "group", group], timeout=GROUP_LOOKUP_TIMEOUT
+                    ).returncode
+                    == 0
+                )
+                if not group_exists:
+                    run_sudo([GROUPADD, group], sudo_password)
+            except SudoAuthenticationError:
+                raise
+            except ShellCommandError as exc:
+                failed.append({"team": team_name, "error": str(exc)})
+                continue
 
             for member in team["members"]:
                 login = member["login"]

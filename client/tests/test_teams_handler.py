@@ -172,6 +172,94 @@ def test_team_import_sudo_auth_error_propagates(
             team_handler.execute(team_params, sudo_password="wrong")
 
 
+def test_team_import_isolates_one_failing_team_groupadd(
+    team_handler: "TeamImportHandler",
+) -> None:
+    """groupadd fails for Alpha → Alpha recorded failed, Beta still provisions."""
+    params = {
+        "provisioning": {
+            "course_name": "Operating Systems",
+            "academic_year": "2025",
+            "teams": [
+                {"team_name": "Alpha", "members": [{"login": "ann"}]},
+                {"team_name": "Beta", "members": [{"login": "bob"}]},
+            ],
+        },
+    }
+    group_alpha = team_group_name("Operating Systems", "2025", "Alpha")
+
+    def run_sudo_side_effect(command: list[str], password: str) -> None:
+        # groupadd for Alpha's derived group fails; everything else succeeds.
+        if "groupadd" in command[0] and group_alpha in command:
+            raise ShellCommandError(
+                command=command, returncode=1, stderr="groupadd: failure"
+            )
+        return None
+
+    with (
+        # Both groups absent → groupadd attempted for each team.
+        patch(
+            "operations.handlers.teams.run_command",
+            return_value=Mock(returncode=1),
+        ),
+        patch(
+            "operations.handlers.teams.run_sudo",
+            side_effect=run_sudo_side_effect,
+        ) as mock_run_sudo,
+    ):
+        # Returns normally — no exception leaks across teams.
+        result = team_handler.execute(params, sudo_password="pw")
+
+    # Alpha's member never provisioned; a team-level failure was recorded.
+    assert "ann" not in result["provisioned_logins"]
+    assert any(f.get("team") == "Alpha" for f in result["failed"])
+    # Beta unaffected — still provisioned.
+    assert "bob" in result["provisioned_logins"]
+    # No usermod ever ran for Alpha's failed group.
+    for call in mock_run_sudo.call_args_list:
+        command = call.args[0]
+        if "usermod" in command[0]:
+            assert "ann" not in command
+
+
+def test_team_import_revalidates_login_at_execute(
+    team_handler: "TeamImportHandler",
+) -> None:
+    """An execute-time invalid login is failed and never reaches a usermod argv."""
+    params = {
+        "provisioning": {
+            "course_name": "Operating Systems",
+            "academic_year": "2025",
+            "teams": [
+                {
+                    "team_name": "Alpha",
+                    # First member is valid; second is invalid at execute time.
+                    "members": [{"login": "ann"}, {"login": "BAD LOGIN"}],
+                },
+            ],
+        },
+    }
+
+    with (
+        patch(
+            "operations.handlers.teams.run_command",
+            return_value=Mock(returncode=1),
+        ),
+        patch("operations.handlers.teams.run_sudo") as mock_run_sudo,
+    ):
+        result = team_handler.execute(params, sudo_password="pw")
+
+    # Valid sibling still provisions.
+    assert result["provisioned_logins"] == ["ann"]
+    # Invalid login recorded, not provisioned.
+    assert any(f.get("login") == "BAD LOGIN" for f in result["failed"])
+    # The invalid login never reaches a usermod argv.
+    for call in mock_run_sudo.call_args_list:
+        command = call.args[0]
+        if "usermod" in command[0]:
+            assert "BAD LOGIN" not in command
+
+
 def test_validate_rejects_bad_login():
     with pytest.raises(ValueError):
         TeamImportHandler().validate(
