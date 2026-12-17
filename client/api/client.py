@@ -72,10 +72,13 @@ class TsmClient:
 		*,
 		success: bool,
 		execution_result: str | None = None,
+		provisioned_logins: list[str] | None = None,
 	) -> dict[str, Any]:
 		body: dict[str, Any] = {"success": success}
 		if execution_result is not None:
 			body["executionResult"] = truncate_execution_result(execution_result)
+		if provisioned_logins is not None:
+			body["provisionedLogins"] = provisioned_logins
 		result = self.post(f"/api/admin/operations/{operation_id}/feedback", json=body)
 		if not isinstance(result, dict):
 			raise TypeError("Expected a server operation response")

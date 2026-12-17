@@ -165,7 +165,8 @@ class App:
 				continue
 
 			feedback_error = self.try_report_feedback(
-				client, op_id, success=True, execution_result=success_result(result)
+				client, op_id, success=True, execution_result=success_result(result),
+				provisioned_logins=result.get('provisioned_logins'),
 			)
 			if feedback_error:
 				failures.append(f"{label}: local ok, feedback failed: {feedback_error}")
@@ -191,6 +192,7 @@ class App:
 		*,
 		success: bool,
 		execution_result: str,
+		provisioned_logins: list[str] | None = None,
 	) -> str | None:
 		if operation_id is None:
 			return "missing operation id"
@@ -199,11 +201,11 @@ class App:
 				operation_id,
 				success=success,
 				execution_result=execution_result,
+				provisioned_logins=provisioned_logins,
 			)
-		except Exception as exc:  # noqa: BLE001
+		except Exception as exc: # noqa: BLE001
 			return str(exc)
 		return None
-
 
 def success_result(result: dict[str, Any]) -> str:
 	message = result.get("message")
