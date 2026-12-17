@@ -179,6 +179,33 @@ class TeamImportFeedbackTest {
     }
 
     /**
+     * (b') Same "import nobody" outcome when provisionedLogins is a direct
+     * {@code null} argument (not just an empty list): the per-row
+     * {@code provisionedLogins == null} guard coerces it to empty, so no
+     * memberships are created and every row is ERROR notProvisioned.
+     */
+    @Test
+    void executeApproved_nullProvisionedLogins_importsNobody() {
+        student("A001", "ann");
+        student("A002", "bob");
+        ServerOperation op = teamOp(
+                new ParsedTeamRow(1, "Alpha", "A001"),
+                new ParsedTeamRow(2, "Alpha", "A002"));
+
+        StudentImportResultResponse response =
+                service.executeApproved(PROJECT_ID, op, null);
+
+        verify(teamMembershipRepository).deleteByProjectId(PROJECT_ID);
+        verify(teamMembershipRepository, never()).save(any(TeamMembership.class));
+
+        assertEquals(0, response.created());
+        assertEquals(2, response.errors());
+        assertTrue(response.rows().stream()
+                .allMatch(r -> r.outcome() == ImportOutcome.ERROR
+                        && "f7.teamImport.row.notProvisioned".equals(r.messageKey())));
+    }
+
+    /**
      * (c) Re-import fully replaces memberships: ann previously in Alpha, new
      * CSV moves ann to Beta with ann confirmed. deleteByProjectId is called,
      * and ann's new membership points at the Beta team.

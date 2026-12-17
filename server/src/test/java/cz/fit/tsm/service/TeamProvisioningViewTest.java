@@ -1,8 +1,6 @@
 package cz.fit.tsm.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
@@ -108,14 +106,11 @@ class TeamProvisioningViewTest {
         assertEquals(1, betaMembers.size());
         assertEquals("bob", betaMembers.get(0).get("login"));
 
-        // PII invariant: logins present, no admission_number, no email.
-        assertTrue(block.toString().contains("ann"));
-        assertTrue(block.toString().contains("bob"));
-        assertFalse(block.toString().contains("A1"));
-        assertFalse(block.toString().contains("A3"));
-        assertFalse(block.toString().contains("@"));
-        assertFalse(block.toString().contains("Admin"));
-        assertFalse(block.toString().contains("Builder"));
+        // PII invariant (structural): each resolved member map carries EXACTLY
+        // {"login"} and nothing else — no admission_number/email/name field can
+        // be present regardless of its value.
+        assertEquals(java.util.Set.of("login"), alphaMembers.get(0).keySet());
+        assertEquals(java.util.Set.of("login"), betaMembers.get(0).keySet());
     }
 
     private static void setId(Object target, UUID id) {
