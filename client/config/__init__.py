@@ -34,6 +34,13 @@ GROUPMOD = "/usr/sbin/groupmod"
 GETENT = "/usr/bin/getent"
 SUDO = "sudo"
 
+# Absolute paths used for student account provisioning.
+USERADD = "/usr/sbin/useradd"
+USERMOD = "/usr/sbin/usermod"
+
+# Student login validation (Linux username constraints).
+STUDENT_LOGIN_PATTERN = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+
 # Absolute paths used by CourseDirectoryManager.
 MKDIR = "/bin/mkdir"
 MV = "/bin/mv"
