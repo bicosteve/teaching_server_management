@@ -30,6 +30,7 @@ import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.repository.CourseRepository;
 import cz.fit.tsm.repository.EnrollmentRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
+import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.UserRepository;
 import cz.fit.tsm.service.csv.ParsedStudentCsv;
@@ -165,9 +166,11 @@ class StudentImportApprovalTest {
 	void approve_doesNotCreateUsers() {
 		ServerOperationRepository opRepo = Mockito.mock(ServerOperationRepository.class);
 		ServerOperationCourseRepository opCourseRepo = Mockito.mock(ServerOperationCourseRepository.class);
+		ServerOperationProjectRepository opProjectRepo = Mockito.mock(ServerOperationProjectRepository.class);
 		CourseRepository courseRepo = Mockito.mock(CourseRepository.class);
 		UserRepository userRepo = Mockito.mock(UserRepository.class);
 		StudentImportService importService = Mockito.mock(StudentImportService.class);
+		TeamProvisioningView teamProvisioningView = Mockito.mock(TeamProvisioningView.class);
 
 		UUID opId = UUID.randomUUID();
 		UUID adminId = UUID.randomUUID();
@@ -180,7 +183,7 @@ class StudentImportApprovalTest {
 		when(opCourseRepo.findByOperationId(opId)).thenReturn(Optional.empty());
 
 		ServerOperationService svc = new ServerOperationService(
-				opRepo, opCourseRepo, courseRepo, userRepo, importService);
+				opRepo, opCourseRepo, opProjectRepo, courseRepo, userRepo, importService, teamProvisioningView);
 
 		svc.approve(opId, adminId);
 

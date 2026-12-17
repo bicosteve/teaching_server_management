@@ -1,0 +1,131 @@
+package cz.fit.tsm.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.when;
+
+import java.lang.reflect.Field;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+
+import cz.fit.tsm.model.Course;
+import cz.fit.tsm.model.Project;
+import cz.fit.tsm.model.User;
+import cz.fit.tsm.model.UserRole;
+import cz.fit.tsm.model.UserStatus;
+import cz.fit.tsm.repository.CourseRepository;
+import cz.fit.tsm.repository.EnrollmentRepository;
+import cz.fit.tsm.repository.ProjectRepository;
+import cz.fit.tsm.repository.UserRepository;
+
+/**
+ * Resolves the IMPORT_TEAMS provisioning block LIVE from the DB: logins grouped
+ * per team, unknown/unenrolled admission_numbers omitted, and no PII leaked
+ * (only {@code login} + names-free course/team parts) — the N-series invariant.
+ */
+class TeamProvisioningViewTest {
+
+    private static final UUID PROJECT_ID = UUID.randomUUID();
+    private static final UUID COURSE_ID = UUID.randomUUID();
+    private static final UUID ANN_ID = UUID.randomUUID();
+    private static final UUID BOB_ID = UUID.randomUUID();
+
+    private UserRepository userRepository;
+    private ProjectRepository projectRepository;
+    private CourseRepository courseRepository;
+    private EnrollmentRepository enrollmentRepository;
+    private TeamProvisioningView view;
+
+    private Map<String, Object> payload;
+
+    @BeforeEach
+    void setUp() {
+        userRepository = Mockito.mock(UserRepository.class);
+        projectRepository = Mockito.mock(ProjectRepository.class);
+        courseRepository = Mockito.mock(CourseRepository.class);
+        enrollmentRepository = Mockito.mock(EnrollmentRepository.class);
+
+        Course course = new Course(UUID.randomUUID(), "OS", null, "2026", null);
+        setId(course, COURSE_ID);
+        Project project = new Project(COURSE_ID, "Semestral project", "TEAM");
+        when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(project));
+        when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+
+        // A1 -> ann (enrolled), A2 unknown, A3 -> bob (enrolled).
+        User ann = new User("Ann", "Admin", "ann@example.com", "x", UserRole.STUDENT, "ann",
+                UserStatus.ACTIVE, "A1", "2026");
+        setId(ann, ANN_ID);
+        User bob = new User("Bob", "Builder", "bob@example.com", "x", UserRole.STUDENT, "bob",
+                UserStatus.ACTIVE, "A3", "2026");
+        setId(bob, BOB_ID);
+        when(userRepository.findByAdmissionNumber("A1")).thenReturn(Optional.of(ann));
+        when(userRepository.findByAdmissionNumber("A2")).thenReturn(Optional.empty());
+        when(userRepository.findByAdmissionNumber("A3")).thenReturn(Optional.of(bob));
+        when(enrollmentRepository.existsByCourseIdAndStudentId(COURSE_ID, ANN_ID)).thenReturn(true);
+        when(enrollmentRepository.existsByCourseIdAndStudentId(COURSE_ID, BOB_ID)).thenReturn(true);
+
+        // Positional rows exactly as TeamImportPayload.encode produces them:
+        // [rowNumber, teamName, admissionNumber].
+        List<Object> rows = List.of(
+                Arrays.asList(1, "Alpha", "A1"),
+                Arrays.asList(2, "Alpha", "A2"),
+                Arrays.asList(3, "Beta", "A3"));
+        payload = Map.of("rows", rows, "errors", List.of());
+
+        view = new TeamProvisioningView(userRepository, projectRepository, courseRepository,
+                enrollmentRepository);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void build_resolvesLoginsPerTeam_omitsUnenrolled_andLeaksNoPii() {
+        Map<String, Object> block = view.build(payload, PROJECT_ID);
+
+        assertEquals("OS", block.get("course_name"));
+        assertEquals("2026", block.get("academic_year"));
+
+        List<Map<String, Object>> teams = (List<Map<String, Object>>) block.get("teams");
+        assertEquals(2, teams.size());
+
+        Map<String, Object> alpha = teams.get(0);
+        assertEquals("Alpha", alpha.get("team_name"));
+        List<Map<String, Object>> alphaMembers = (List<Map<String, Object>>) alpha.get("members");
+        // A2 unknown -> omitted; only ann remains.
+        assertEquals(1, alphaMembers.size());
+        assertEquals("ann", alphaMembers.get(0).get("login"));
+
+        Map<String, Object> beta = teams.get(1);
+        assertEquals("Beta", beta.get("team_name"));
+        List<Map<String, Object>> betaMembers = (List<Map<String, Object>>) beta.get("members");
+        assertEquals(1, betaMembers.size());
+        assertEquals("bob", betaMembers.get(0).get("login"));
+
+        // PII invariant: logins present, no admission_number, no email.
+        assertTrue(block.toString().contains("ann"));
+        assertTrue(block.toString().contains("bob"));
+        assertFalse(block.toString().contains("A1"));
+        assertFalse(block.toString().contains("A3"));
+        assertFalse(block.toString().contains("@"));
+        assertFalse(block.toString().contains("Admin"));
+        assertFalse(block.toString().contains("Builder"));
+    }
+
+    private static void setId(Object target, UUID id) {
+        try {
+            Field f = target.getClass().getDeclaredField("id");
+            f.setAccessible(true);
+            f.set(target, id);
+        }
+        catch (ReflectiveOperationException e) {
+            throw new RuntimeException(e);
+        }
+    }
+}
