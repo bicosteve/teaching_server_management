@@ -116,8 +116,22 @@ public class ServerOperationService {
 		assertApproved(operation);
 		String result = blankToNull(executionResult);
 		if (success) {
-			operation.markCompleted(result);
-			applySuccessfulExecution(operation);
+			if (operation.getType() == ServerOperationType.IMPORT_STUDENTS) {
+				try {
+					UUID courseId = linkedCourse(operationId).getId();
+					var importResult = studentImportService.executeApproved(courseId, operation, provisionedLogins);
+					operation.markCompleted(IssuedCredentialCodec.encode(importResult.credentials()));
+				}
+				catch (RuntimeException ex) {
+					log.error("reportExecutionFeedback: import execution failed for op={}: {}", operationId, ex.toString());
+					operation.markFailed("Import execution failed: " + ex.getMessage());
+					syncLinkedCourseStatus(operationId, CourseStatus.FAILED);
+				}
+			}
+			else {
+				operation.markCompleted(result);
+				applySuccessfulExecution(operation);
+			}
 		}
 		else {
 			operation.markFailed(result);
@@ -125,7 +139,7 @@ public class ServerOperationService {
 		}
 		serverOperationRepository.save(operation);
 		log.info("reportExecutionFeedback: op={} success={} type={}",
-				operationId, success, operation.getType());
+			operationId, success, operation.getType());
 		return get(operationId);
 	}
 

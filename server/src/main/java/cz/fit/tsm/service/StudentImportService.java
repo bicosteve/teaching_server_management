@@ -2,6 +2,7 @@ package cz.fit.tsm.service;
 
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
@@ -84,19 +85,19 @@ public class StudentImportService {
 	@Transactional
 	public StudentImportResultResponse requestImport(UUID courseId, UUID teacherId, InputStream csv) {
 		courseRepository.findByIdAndTeacherId(courseId, teacherId)
-				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
 
 		ParsedStudentCsv parsed = parser.parse(csv);
 
 		ServerOperation operation = new ServerOperation(
-				ServerOperationType.IMPORT_STUDENTS,
-				StudentImportPayload.encode(parsed),
-				ServerOperationStatus.PENDING,
-				teacherId);
+			ServerOperationType.IMPORT_STUDENTS,
+			StudentImportPayload.encode(parsed),
+			ServerOperationStatus.PENDING,
+			teacherId);
 		ServerOperation saved = operationRepository.save(operation);
 		operationCourseRepository.save(new ServerOperationCourse(saved.getId(), courseId));
 		log.info("requestImport: enqueued IMPORT_STUDENTS op={} course={} teacher={} validRows={} errors={}",
-				saved.getId(), courseId, teacherId, parsed.validRows().size(), parsed.errors().size());
+			saved.getId(), courseId, teacherId, parsed.validRows().size(), parsed.errors().size());
 
 		return previewResponse(parsed);
 	}
@@ -112,9 +113,27 @@ public class StudentImportService {
 	 * the failure and persist a FAILED operation instead of hitting an
 	 * {@code UnexpectedRollbackException} on commit. Per-row work still runs in its
 	 * own nested {@code REQUIRES_NEW} transaction via {@link StudentRowImporter}.
+	 *
+	 * @param provisionedLogins if non-null, only rows whose login is in this set
+	 *        are imported; others are recorded as skipped/ERROR.
+	 */
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
+	public ImportExecutionResult executeApproved(UUID courseId, ServerOperation operation,
+			Collection<String> provisionedLogins) {
+		return executeApprovedInternal(courseId, operation, provisionedLogins);
+	}
+
+	/**
+	 * Convenience overload that imports all valid rows (no provisioned-logins
+	 * filter). Equivalent to {@code executeApproved(courseId, operation, null)}.
 	 */
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	public ImportExecutionResult executeApproved(UUID courseId, ServerOperation operation) {
+		return executeApprovedInternal(courseId, operation, null);
+	}
+
+	private ImportExecutionResult executeApprovedInternal(UUID courseId, ServerOperation operation,
+			Collection<String> provisionedLogins) {
 		List<ParsedStudentRow> validRows = StudentImportPayload.decodeRows(operation.getPayload());
 		List<RowError> parseErrors = StudentImportPayload.decodeErrors(operation.getPayload());
 
@@ -126,6 +145,13 @@ public class StudentImportService {
 		}
 
 		for (ParsedStudentRow row : validRows) {
+			if (provisionedLogins != null && !provisionedLogins.contains(row.login())) {
+				log.info("executeApproved: skipping row {} (login={}) — not in provisionedLogins",
+					row.rowNumber(), row.login());
+				rows.add(new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.ERROR,
+					"c5.import.row.notProvisioned", row.login()));
+				continue;
+			}
 			ImportRowResult result;
 			try {
 				result = rowImporter.importRow(courseId, row);
@@ -133,7 +159,7 @@ public class StudentImportService {
 			catch (RuntimeException ex) {
 				log.warn("executeApproved: row {} (login={}) failed: {}", row.rowNumber(), row.login(), ex.toString());
 				rows.add(new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.ERROR,
-						"f1.import.row.importFailed", row.login()));
+					"f1.import.row.importFailed", row.login()));
 				continue;
 			}
 			rows.add(result.outcome());
@@ -144,7 +170,7 @@ public class StudentImportService {
 
 		rows.sort(Comparator.comparingInt(StudentImportRowOutcome::rowNumber));
 		log.info("executeApproved: course={} op={} created={} total={}",
-				courseId, operation.getId(), credentials.size(), rows.size());
+			courseId, operation.getId(), credentials.size(), rows.size());
 		return new ImportExecutionResult(StudentImportResultResponse.from(rows), List.copyOf(credentials));
 	}
 
@@ -156,24 +182,24 @@ public class StudentImportService {
 	@Transactional(readOnly = true)
 	public List<IssuedCredential> credentialsFor(UUID courseId, UUID teacherId) {
 		courseRepository.findByIdAndTeacherId(courseId, teacherId)
-				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
 
 		return latestCompletedImport(courseId, teacherId)
-				.map(ServerOperation::getExecutionResult)
-				.map(IssuedCredentialCodec::decode)
-				.orElse(List.of());
+			.map(ServerOperation::getExecutionResult)
+			.map(IssuedCredentialCodec::decode)
+			.orElse(List.of());
 	}
 
 	private Optional<ServerOperation> latestCompletedImport(UUID courseId, UUID teacherId) {
 		return operationCourseRepository.findAllByCourseId(courseId).stream()
-				.map(ServerOperationCourse::getOperationId)
-				.map(operationRepository::findById)
-				.flatMap(Optional::stream)
-				.filter(op -> op.getType() == ServerOperationType.IMPORT_STUDENTS)
-				.filter(op -> op.getStatus() == ServerOperationStatus.COMPLETED)
-				.filter(op -> teacherId.equals(op.getRequestedBy()))
-				.max(Comparator.comparing(op -> op.getExecutedAt() != null
-						? op.getExecutedAt() : op.getCreatedAt()));
+			.map(ServerOperationCourse::getOperationId)
+			.map(operationRepository::findById)
+			.flatMap(Optional::stream)
+			.filter(op -> op.getType() == ServerOperationType.IMPORT_STUDENTS)
+			.filter(op -> op.getStatus() == ServerOperationStatus.COMPLETED)
+			.filter(op -> teacherId.equals(op.getRequestedBy()))
+			.max(Comparator.comparing(op -> op.getExecutedAt() != null
+				? op.getExecutedAt() : op.getCreatedAt()));
 	}
 
 	private static StudentImportResultResponse previewResponse(ParsedStudentCsv parsed) {
@@ -183,7 +209,7 @@ public class StudentImportService {
 		}
 		for (ParsedStudentRow row : parsed.validRows()) {
 			rows.add(new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.PENDING,
-					"f1.import.row.pending", row.login()));
+				"f1.import.row.pending", row.login()));
 		}
 		rows.sort(Comparator.comparingInt(StudentImportRowOutcome::rowNumber));
 		return StudentImportResultResponse.from(rows);
