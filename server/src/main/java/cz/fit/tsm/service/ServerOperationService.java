@@ -111,7 +111,7 @@ public class ServerOperationService {
 	}
 
 	@Transactional
-	public ServerOperationResponse reportExecutionFeedback(UUID operationId, boolean success, String executionResult) {
+	public ServerOperationResponse reportExecutionFeedback(UUID operationId, boolean success, String executionResult, List<String> provisionedLogins) {
 		ServerOperation operation = require(operationId);
 		assertApproved(operation);
 		String result = blankToNull(executionResult);
