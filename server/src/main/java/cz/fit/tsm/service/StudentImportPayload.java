@@ -2,6 +2,7 @@ package cz.fit.tsm.service;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -85,5 +86,22 @@ public final class StudentImportPayload {
 	private static String stringAt(List<Object> items, int index) {
 		Object value = items.get(index);
 		return value == null ? null : value.toString();
+	}
+
+	/**
+	 * Build a compact list of provisioning-ready student entries (login,
+	 * first_name, last_name only) from a previously-encoded import payload.
+	 * Privacy: admission_number and email are deliberately excluded.
+	 */
+	public static List<Map<String, Object>> provisioningStudents(Map<String, Object> payload) {
+		List<Map<String, Object>> result = new ArrayList<>();
+		for (ParsedStudentRow row : decodeRows(payload)) {
+			Map<String, Object> entry = new LinkedHashMap<>();
+			entry.put("login", row.login());
+			entry.put("first_name", row.firstName());
+			entry.put("last_name", row.lastName());
+			result.add(entry);
+		}
+		return result;
 	}
 }

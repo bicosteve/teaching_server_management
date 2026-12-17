@@ -195,12 +195,14 @@ public class ServerOperationService {
 		Map<UUID, User> users = userRepository.findAllById(userIds(operations)).stream()
 				.collect(Collectors.toMap(User::getId, Function.identity()));
 		Map<UUID, String> courseNames = loadLinkedCourseNames(operations);
+		Map<UUID, String> courseAcademicYears = loadLinkedCourseAcademicYears(operations);
 		return operations.stream()
 				.map(op -> ServerOperationResponse.from(
 						op,
 						displayName(users.get(op.getRequestedBy())),
 						displayName(users.get(op.getApprovedBy())),
-						courseNames.get(op.getId())))
+						courseNames.get(op.getId()),
+						courseAcademicYears.get(op.getId())))
 				.toList();
 	}
 
@@ -265,6 +267,26 @@ public class ServerOperationService {
 				.collect(Collectors.toMap(
 						ServerOperationCourse::getOperationId,
 						link -> courses.get(link.getCourseId()).getName(),
+						(left, right) -> left));
+	}
+
+	private Map<UUID, String> loadLinkedCourseAcademicYears(Collection<ServerOperation> operations) {
+		if (operations.isEmpty()) {
+			return Map.of();
+		}
+		List<ServerOperationCourse> links = serverOperationCourseRepository.findAllByOperationIdIn(
+				operations.stream().map(ServerOperation::getId).toList());
+		if (links.isEmpty()) {
+			return Map.of();
+		}
+		Map<UUID, Course> courses = courseRepository.findAllById(
+				links.stream().map(ServerOperationCourse::getCourseId).toList()).stream()
+				.collect(Collectors.toMap(Course::getId, Function.identity()));
+		return links.stream()
+				.filter(link -> courses.containsKey(link.getCourseId()))
+				.collect(Collectors.toMap(
+						ServerOperationCourse::getOperationId,
+						link -> courses.get(link.getCourseId()).getAcademicYear(),
 						(left, right) -> left));
 	}
 
