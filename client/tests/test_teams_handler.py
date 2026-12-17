@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import Mock, patch
+
 import pytest
 
 from operations.handlers.groups import team_group_name
@@ -43,4 +45,143 @@ def test_team_group_name_rejects_unresolvable_overflow():
     with pytest.raises(ValueError):
         team_group_name(
             "OS", "2025", "Supercalifragilistic Expialidocious Team Alpha"
+        )
+
+
+# ── TeamImportHandler (IMPORT_TEAMS client handler) ───────────────────
+
+from operations.handlers.teams import TeamImportHandler  # noqa: E402
+from operations.shell import ShellCommandError, SudoAuthenticationError  # noqa: E402
+
+
+@pytest.fixture
+def team_handler() -> "TeamImportHandler":
+    return TeamImportHandler()
+
+
+@pytest.fixture
+def team_params() -> dict:
+    return {
+        "provisioning": {
+            "course_name": "Operating Systems",
+            "academic_year": "2025",
+            "teams": [
+                {
+                    "team_name": "Alpha",
+                    "members": [{"login": "ann"}, {"login": "bob"}],
+                },
+            ],
+        },
+    }
+
+
+def test_team_import_creates_group_and_adds_members(
+    team_handler: "TeamImportHandler", team_params: dict
+) -> None:
+    """Group does not exist → groupadd, then usermod -aG for each member."""
+    group = team_group_name("Operating Systems", "2025", "Alpha")
+
+    with (
+        # getent group → not found (non-zero) → groupadd runs
+        patch(
+            "operations.handlers.teams.run_command",
+            return_value=Mock(returncode=1),
+        ),
+        patch("operations.handlers.teams.run_sudo") as mock_run_sudo,
+    ):
+        result = team_handler.execute(team_params, sudo_password="pw")
+
+    assert result["operation"] == "IMPORT_TEAMS"
+    assert result["provisioned_logins"] == ["ann", "bob"]
+    assert result["failed"] == []
+
+    commands = [call.args[0] for call in mock_run_sudo.call_args_list]
+    # groupadd <group>, usermod -aG <group> ann, usermod -aG <group> bob
+    assert commands[0][1:] == [group]
+    assert "groupadd" in commands[0][0]
+    assert commands[1][1:] == ["-aG", group, "ann"]
+    assert "usermod" in commands[1][0]
+    assert commands[2][1:] == ["-aG", group, "bob"]
+
+
+def test_team_import_group_idempotent_when_group_exists(
+    team_handler: "TeamImportHandler", team_params: dict
+) -> None:
+    """getent group returns 0 → skip groupadd, still usermod members."""
+    with (
+        # getent group → found (0) → no groupadd
+        patch(
+            "operations.handlers.teams.run_command",
+            return_value=Mock(returncode=0),
+        ),
+        patch("operations.handlers.teams.run_sudo") as mock_run_sudo,
+    ):
+        result = team_handler.execute(team_params, sudo_password="pw")
+
+    assert result["provisioned_logins"] == ["ann", "bob"]
+    assert result["failed"] == []
+    # Only the two usermod calls (no groupadd).
+    assert mock_run_sudo.call_count == 2
+    for call in mock_run_sudo.call_args_list:
+        assert "usermod" in call.args[0][0]
+
+
+def test_team_import_isolates_one_failing_member(
+    team_handler: "TeamImportHandler", team_params: dict
+) -> None:
+    """usermod for bob raises ShellCommandError → bob failed, ann provisioned."""
+
+    def run_sudo_side_effect(command: list[str], password: str) -> None:
+        if "bob" in command:
+            raise ShellCommandError(command=command, returncode=1, stderr="usermod: fail")
+        return None
+
+    with (
+        patch(
+            "operations.handlers.teams.run_command",
+            return_value=Mock(returncode=1),
+        ),
+        patch(
+            "operations.handlers.teams.run_sudo",
+            side_effect=run_sudo_side_effect,
+        ),
+    ):
+        result = team_handler.execute(team_params, sudo_password="pw")
+
+    assert result["provisioned_logins"] == ["ann"]
+    assert len(result["failed"]) == 1
+    assert result["failed"][0]["login"] == "bob"
+    assert "error" in result["failed"][0]
+
+
+def test_team_import_sudo_auth_error_propagates(
+    team_handler: "TeamImportHandler", team_params: dict
+) -> None:
+    """SudoAuthenticationError aborts the batch (systemic, not per-member)."""
+    with (
+        patch(
+            "operations.handlers.teams.run_command",
+            return_value=Mock(returncode=1),
+        ),
+        patch(
+            "operations.handlers.teams.run_sudo",
+            side_effect=SudoAuthenticationError("incorrect sudo password"),
+        ),
+    ):
+        with pytest.raises(SudoAuthenticationError, match="incorrect sudo password"):
+            team_handler.execute(team_params, sudo_password="wrong")
+
+
+def test_validate_rejects_bad_login():
+    with pytest.raises(ValueError):
+        TeamImportHandler().validate(
+            {
+                "provisioning": {
+                    "course_name": "OS",
+                    "academic_year": "2025",
+                    "teams": [
+                        {"team_name": "Alpha", "members": [{"login": "BAD LOGIN"}]}
+                    ],
+                }
+            }
         )
