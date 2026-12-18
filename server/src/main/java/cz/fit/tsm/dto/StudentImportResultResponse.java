@@ -2,6 +2,8 @@ package cz.fit.tsm.dto;
 
 import java.util.List;
 
+import cz.fit.tsm.dto.StudentImportDiff;
+
 /**
  * Summary of a student CSV import: the counts by outcome and the per-row
  * outcomes. Deliberately carries no plaintext passwords — new students receive
@@ -17,7 +19,8 @@ public record StudentImportResultResponse(
     int alreadyEnrolled,
     int pending,
     int errors,
-    List<StudentImportRowOutcome> rows) {
+    List<StudentImportRowOutcome> rows,
+ StudentImportDiff diff) {
 
     /**
      * Builds the response from the per-row outcomes, deriving the counts.
@@ -39,6 +42,13 @@ public record StudentImportResultResponse(
                 case ERROR -> errors++;
             }
         }
-        return new StudentImportResultResponse(created, updated, alreadyEnrolled, pending, errors, List.copyOf(rows));
+        return new StudentImportResultResponse(created, updated, alreadyEnrolled, pending, errors, List.copyOf(rows), null);
     }
+
+ /**
+  * Returns a copy of this response with the given diff attached (used for preview responses).
+  */
+ public StudentImportResultResponse withDiff(StudentImportDiff diff) {
+  return new StudentImportResultResponse(created, updated, alreadyEnrolled, pending, errors, rows, diff);
+ }
 }

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -35,6 +36,8 @@ import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.UserRepository;
 import cz.fit.tsm.service.csv.ParsedStudentCsv;
 import cz.fit.tsm.service.csv.ParsedStudentRow;
+import cz.fit.tsm.dto.StudentImportDiff;
+import cz.fit.tsm.service.StudentImportDiffService;
 import cz.fit.tsm.service.csv.StudentCsvParser;
 
 /**
@@ -51,6 +54,8 @@ class StudentImportApprovalTest {
 	private ServerOperationCourseRepository operationCourseRepository;
 	private PasswordEncoder passwordEncoder;
 	private PasswordResetTokenService tokenService;
+	private StudentImportDiffService diffService;
+	private UserRepository userRepositoryForApproval;
 	private StudentImportService service;
 
 	@BeforeEach
@@ -60,6 +65,8 @@ class StudentImportApprovalTest {
 		operationCourseRepository = Mockito.mock(ServerOperationCourseRepository.class);
 		passwordEncoder = new BCryptPasswordEncoder();
 		tokenService = Mockito.mock(PasswordResetTokenService.class);
+		diffService = Mockito.mock(StudentImportDiffService.class);
+		userRepositoryForApproval = Mockito.mock(UserRepository.class);
 
 		when(userRepository.findByAdmissionNumber(anyString())).thenReturn(Optional.empty());
 		when(userRepository.findByEmail(anyString())).thenReturn(Optional.empty());
@@ -71,11 +78,13 @@ class StudentImportApprovalTest {
 				java.time.Instant.now().plusSeconds(3600)));
 		when(tokenService.setPasswordUrl(anyString()))
 			.thenAnswer(inv -> "http://localhost:8080/set-password?token=" + inv.getArgument(0));
+ when(diffService.diff(any(), any())).thenReturn(new StudentImportDiff(List.of(), List.of(), List.of(), List.of()));
 
 		StudentRowImporter rowImporter = new StudentRowImporter(
 			userRepository, enrollmentRepository, passwordEncoder, tokenService);
 		service = new StudentImportService(rowImporter, Mockito.mock(CourseRepository.class),
-			new StudentCsvParser(), Mockito.mock(ServerOperationRepository.class), operationCourseRepository);
+			new StudentCsvParser(), Mockito.mock(ServerOperationRepository.class), operationCourseRepository,
+			diffService, userRepositoryForApproval);
 	}
 
 	private ServerOperation pendingImportOp(ParsedStudentCsv parsed) {
@@ -225,6 +234,38 @@ class StudentImportApprovalTest {
 		assertEquals(ImportOutcome.ERROR, boRow.outcome());
 		assertEquals("c5.import.row.notProvisioned", boRow.messageKey());
 		assertEquals("bo", boRow.login());
+	}
+
+	@Test
+	void executeApproved_marksRemovedStudentsForRemoval() {
+		// A student with admission A999 is in the roster but NOT in the CSV → removed
+		User removedStudent = existing("A999", "removed@x.com", "removedLogin");
+		when(userRepositoryForApproval.findByUsername("removedLogin"))
+			.thenReturn(Optional.of(removedStudent));
+
+		// Stub the diff to return this login as removed
+		StudentImportDiff diffWithRemoved = new StudentImportDiff(
+			List.of(),
+			List.of("removedLogin"),
+			List.of(),
+			List.of());
+		when(diffService.diff(any(), any())).thenReturn(diffWithRemoved);
+
+		// CSV has only one student (A100), so A999 is removed
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+			new ParsedStudentRow(1, "Ann", "Lee", "A100", "ann@x.com", "ann", "2024")), List.of());
+
+		service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+
+		// Verify the removed student was saved with MARKED_FOR_REMOVAL status
+		verify(userRepositoryForApproval).save(argThat(u -> u.getStatus() == UserStatus.MARKED_FOR_REMOVAL));
+		assertEquals(UserStatus.MARKED_FOR_REMOVAL, removedStudent.getStatus());
+
+		// Invariant (spec §6.1 / Q3): removed students are MARKED only — never deleted, never unenrolled.
+		verify(userRepositoryForApproval, never()).delete(any());
+		verify(userRepositoryForApproval, never()).deleteById(any());
+		verify(enrollmentRepository, never()).delete(any());
+		verify(enrollmentRepository, never()).deleteById(any());
 	}
 
 	private static void setIdViaReflection(Object target, UUID id) {

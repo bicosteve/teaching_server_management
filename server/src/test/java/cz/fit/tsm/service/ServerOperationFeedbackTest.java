@@ -164,7 +164,7 @@ class ServerOperationFeedbackTest {
 		StudentImportService.ImportExecutionResult importResult =
 			new StudentImportService.ImportExecutionResult(
 				new StudentImportResultResponse(1, 0, 0, 0, 0, List.of(
-					new StudentImportRowOutcome(1, ImportOutcome.CREATED, "ok", "a"))),
+					new StudentImportRowOutcome(1, ImportOutcome.CREATED, "ok", "a")), null),
 				List.of(credA));
 		when(studentImportService.executeApproved(eq(COURSE_ID), any(ServerOperation.class),
 			argThat((Collection<String> c) -> c != null && c.contains("a") && !c.contains("b"))))
@@ -217,7 +217,7 @@ class ServerOperationFeedbackTest {
 			new StudentImportService.ImportExecutionResult(
 				new StudentImportResultResponse(1, 0, 0, 0, 1, List.of(
 					new StudentImportRowOutcome(1, ImportOutcome.ERROR, "some.error", "a"),
-					new StudentImportRowOutcome(2, ImportOutcome.CREATED, "ok", "b"))),
+					new StudentImportRowOutcome(2, ImportOutcome.CREATED, "ok", "b")), null),
 				List.of(new IssuedCredential("b", "http://localhost/set?b")));
 		when(studentImportService.executeApproved(any(), any(), any())).thenReturn(importResult);
 
@@ -260,7 +260,7 @@ class ServerOperationFeedbackTest {
 		// will be called with an empty list, so match any() for the stub.
 		when(studentImportService.executeApproved(any(), any(), any()))
 				.thenReturn(new StudentImportService.ImportExecutionResult(
-						new StudentImportResultResponse(0, 0, 0, 0, 0, List.of()),
+						new StudentImportResultResponse(0, 0, 0, 0, 0, List.of(), null),
 						List.of()));
 
 		// When: client reports success but sends no provisionedLogins (null)

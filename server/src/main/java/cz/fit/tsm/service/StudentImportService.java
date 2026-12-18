@@ -25,9 +25,12 @@ import cz.fit.tsm.model.ServerOperationCourse;
 import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.model.ServerOperationType;
 import cz.fit.tsm.repository.CourseRepository;
+import cz.fit.tsm.repository.UserRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.service.StudentRowImporter.ImportRowResult;
+import cz.fit.tsm.dto.StudentImportDiff;
+import cz.fit.tsm.service.StudentImportDiffService;
 import cz.fit.tsm.service.csv.ParsedStudentCsv;
 import cz.fit.tsm.service.csv.ParsedStudentRow;
 import cz.fit.tsm.service.csv.RowError;
@@ -58,15 +61,20 @@ public class StudentImportService {
 	private final StudentCsvParser parser;
 	private final ServerOperationRepository operationRepository;
 	private final ServerOperationCourseRepository operationCourseRepository;
+	private final StudentImportDiffService diffService;
+	private final UserRepository userRepository;
 
 	public StudentImportService(StudentRowImporter rowImporter, CourseRepository courseRepository,
 			StudentCsvParser parser, ServerOperationRepository operationRepository,
-			ServerOperationCourseRepository operationCourseRepository) {
+			ServerOperationCourseRepository operationCourseRepository,
+			StudentImportDiffService diffService, UserRepository userRepository) {
 		this.rowImporter = rowImporter;
 		this.courseRepository = courseRepository;
 		this.parser = parser;
 		this.operationRepository = operationRepository;
 		this.operationCourseRepository = operationCourseRepository;
+		this.diffService = diffService;
+		this.userRepository = userRepository;
 	}
 
 	/**
@@ -99,7 +107,8 @@ public class StudentImportService {
 		log.info("requestImport: enqueued IMPORT_STUDENTS op={} course={} teacher={} validRows={} errors={}",
 			saved.getId(), courseId, teacherId, parsed.validRows().size(), parsed.errors().size());
 
-		return previewResponse(parsed);
+		StudentImportDiff diff = diffService.diff(courseId, parsed);
+	return previewResponse(parsed).withDiff(diff);
 	}
 
 	/**
@@ -166,6 +175,16 @@ public class StudentImportService {
 			if (result.credential() != null) {
 				credentials.add(result.credential());
 			}
+		}
+
+		// Mark removed students for removal (F5): recompute diff live against current roster
+		ParsedStudentCsv decoded = new ParsedStudentCsv(validRows, parseErrors);
+		StudentImportDiff diff = diffService.diff(courseId, decoded);
+		for (String login : diff.removed()) {
+			userRepository.findByUsername(login).ifPresent(u -> {
+				u.markForRemoval();
+				userRepository.save(u);
+			});
 		}
 
 		rows.sort(Comparator.comparingInt(StudentImportRowOutcome::rowNumber));
