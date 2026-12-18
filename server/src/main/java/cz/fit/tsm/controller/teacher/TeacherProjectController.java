@@ -8,6 +8,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -52,6 +53,7 @@ public class TeacherProjectController {
 		this.teamImportService = teamImportService;
 	}
 
+	@PreAuthorize("hasRole('TEACHER')")
 	@PostMapping(path = "/courses/{courseId}/projects", consumes = MediaType.APPLICATION_JSON_VALUE)
 	public ProjectResponse createProject(@AuthenticationPrincipal UserPrincipal principal,
 			@PathVariable UUID courseId, @Valid @RequestBody CreateProjectRequest request) {
@@ -62,6 +64,7 @@ public class TeacherProjectController {
 		return ProjectResponse.from(project);
 	}
 
+	@PreAuthorize("hasRole('TEACHER')")
 	@PostMapping(path = "/projects/{projectId}/teams/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
 	public StudentImportResultResponse importTeams(@AuthenticationPrincipal UserPrincipal principal,
 			@PathVariable UUID projectId, @RequestParam("file") MultipartFile file) {

@@ -40,6 +40,7 @@ public class SecurityConfig {
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(auth -> auth
 						.requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh").permitAll()
+						.requestMatchers(PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/api/teacher/**")).hasAnyRole("TEACHER", "TA")
 						.requestMatchers(path("/api/teacher"), path("/api/teacher/**")).hasRole("TEACHER")
 						.requestMatchers(path("/api/admin"), path("/api/admin/**")).hasRole("ADMIN")
 						.requestMatchers(path("/api/student"), path("/api/student/**")).hasRole("STUDENT")
