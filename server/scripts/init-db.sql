@@ -141,6 +141,7 @@ CREATE INDEX IF NOT EXISTS idx_assignments_course_id ON assignments (course_id);
 CREATE INDEX IF NOT EXISTS idx_teams_project_id ON teams (project_id);
 CREATE INDEX IF NOT EXISTS idx_team_members_student_id ON team_members (student_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_project_id ON submissions (project_id);
+CREATE INDEX IF NOT EXISTS idx_submissions_assignment_id ON submissions (assignment_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_student_id ON submissions (student_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_team_id ON submissions (team_id);
 CREATE INDEX IF NOT EXISTS idx_server_operations_requested_by ON server_operations (requested_by);
