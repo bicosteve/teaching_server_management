@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
 	password_hash TEXT NOT NULL,
 	role TEXT NOT NULL CHECK (role IN ('ADMIN', 'TEACHER', 'STUDENT')),
 	username TEXT NOT NULL UNIQUE,
-	status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'INACTIVE', 'PENDING')),
+	status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'INACTIVE', 'PENDING', 'MARKED_FOR_REMOVAL')),
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	admission_number TEXT,
 	since_when TEXT
