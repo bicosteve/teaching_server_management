@@ -20,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 import cz.fit.tsm.dto.CourseResponse;
 import cz.fit.tsm.dto.IssuedCredential;
 import cz.fit.tsm.dto.StudentImportDiff;
+import cz.fit.tsm.dto.StudentCsvPreviewRow;
 import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
@@ -28,6 +29,7 @@ import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.service.EnrollmentQueryService;
 import cz.fit.tsm.service.StudentAccountDeletionService;
+import cz.fit.tsm.service.StudentCsvPreviewService;
 import cz.fit.tsm.service.StudentImportService;
 import cz.fit.tsm.service.csv.CsvFormatException;
 import jakarta.inject.Named;
@@ -53,18 +55,22 @@ public class TeacherStudentBean implements Serializable {
 	private final HomeBean homeBean;
 	private final TeacherCourseBean courseBean;
 	private final StudentAccountDeletionService studentAccountDeletionService;
+	private final StudentCsvPreviewService previewService;
 
 	private StudentImportResultResponse result;
+	private List<StudentCsvPreviewRow> preview;
 
 	public TeacherStudentBean(StudentImportService studentImportService,
 			EnrollmentQueryService enrollmentQueryService, HomeBean homeBean,
 			@Lazy TeacherCourseBean courseBean,
-			StudentAccountDeletionService studentAccountDeletionService) {
+			StudentAccountDeletionService studentAccountDeletionService,
+			StudentCsvPreviewService previewService) {
 		this.studentImportService = studentImportService;
 		this.enrollmentQueryService = enrollmentQueryService;
 		this.homeBean = homeBean;
 		this.courseBean = courseBean;
 		this.studentAccountDeletionService = studentAccountDeletionService;
+		this.previewService = previewService;
 	}
 
 	@PreAuthorize("hasRole('TEACHER')")
@@ -95,6 +101,35 @@ public class TeacherStudentBean implements Serializable {
 		catch (IOException ex) {
 			Messages.errorKey("f1.import.failed");
 		}
+	}
+
+	@PreAuthorize("hasRole('TEACHER')")
+	public void handlePreviewUpload(FileUploadEvent event) {
+		// Dry-run: parse only, show the result, commit NOTHING (no requestImport,
+		// no operation, no PENDING rows). Reset first, mirroring handleUpload.
+		this.preview = null;
+		try (InputStream in = event.getFile().getInputStream()) {
+			this.preview = previewService.preview(in);
+			Messages.info(Messages.get("f1.import.dryRunDone"));
+		}
+		catch (CsvFormatException ex) {
+			Messages.errorKey("f1.import.badHeader");
+		}
+		catch (RuntimeException ex) {
+			// includes UncheckedIOException when the CSV reader fails mid-stream
+			Messages.errorKey("f1.import.unreadable");
+		}
+		catch (IOException ex) {
+			Messages.errorKey("f1.import.failed");
+		}
+	}
+
+	public List<StudentCsvPreviewRow> getPreview() {
+		return preview;
+	}
+
+	public boolean isHasPreview() {
+		return preview != null && !preview.isEmpty();
 	}
 
 	public StudentImportResultResponse getResult() {
