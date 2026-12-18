@@ -1,0 +1,29 @@
+<ui:composition xmlns="http://www.w3.org/1999/xhtml"
+                xmlns:ui="jakarta.faces.facelets"
+                xmlns:f="jakarta.faces.core"
+                xmlns:p="http://primefaces.org/ui">
+    <ui:include src="/includes/page-header.xhtml">
+        <ui:param name="title" value="#{msg['admin.audit.heading']}"/>
+        <ui:param name="subtitle" value="#{msg['admin.audit.subtitle']}"/>
+    </ui:include>
+
+    <p:card>
+        <f:event type="preRenderComponent" listener="#{adminAuditBean.onPageLoad}"/>
+        <p:dataTable id="auditList" value="#{adminAuditBean.entries}" var="row"
+                     emptyMessage="#{msg['admin.audit.empty']}" stripedRows="true"
+                     styleClass="w-full" tableStyle="width:100%; table-layout:fixed">
+            <p:column headerText="#{msg['admin.audit.col.actor']}" style="width:28%">
+                <span class="block overflow-hidden white-space-nowrap text-overflow-ellipsis text-sm font-normal"
+                      title="#{row.actor()}">#{row.actor()}</span>
+            </p:column>
+            <p:column headerText="#{msg['admin.audit.col.action']}" style="width:44%">
+                <span class="block overflow-hidden white-space-nowrap text-overflow-ellipsis text-sm font-normal text-color-secondary"
+                      title="#{row.action()}">#{row.action()}</span>
+            </p:column>
+            <p:column headerText="#{msg['admin.audit.col.when']}" style="width:28%">
+                <span class="block overflow-hidden white-space-nowrap text-overflow-ellipsis text-sm font-normal text-color-secondary"
+                      title="#{row.when()}">#{row.when()}</span>
+            </p:column>
+        </p:dataTable>
+    </p:card>
+</ui:composition>
