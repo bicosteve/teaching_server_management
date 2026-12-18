@@ -126,13 +126,15 @@ class AuditLoggingTest {
 	}
 
 	@Test
-	void feedback_completed_recordsConfirmed() {
-		// An approved CREATE_COURSE completes directly on success=true.
+	void feedback_completed_recordsConfirmedWithApprovingAdmin() {
+		// An approved CREATE_COURSE completes directly on success=true. The
+		// CONFIRMED actor must be the admin who APPROVED it (approvedBy), not
+		// requestedBy — so drive the op through markApproved with a real id.
 		ServerOperation op = new ServerOperation(
 				ServerOperationType.CREATE_COURSE, Map.of(),
-				ServerOperationStatus.APPROVED, UUID.randomUUID());
+				ServerOperationStatus.PENDING, UUID.randomUUID());
+		op.markApproved(ADMIN_ID);
 		setIdViaReflection(op, OP_ID);
-		UUID approvedBy = op.getApprovedBy();
 
 		Course course = new Course(UUID.randomUUID(), "C", "D", "2024", CourseStatus.APPROVED);
 		setIdViaReflection(course, COURSE_ID);
@@ -144,7 +146,8 @@ class AuditLoggingTest {
 
 		service.reportExecutionFeedback(OP_ID, true, "ok", List.of());
 
-		verify(auditService).record(eq(approvedBy),
+		// actor is the approving admin (non-null), not the requester
+		verify(auditService).record(eq(ADMIN_ID),
 				eq("CONFIRMED CREATE_COURSE (op " + shortId() + ")"));
 	}
 

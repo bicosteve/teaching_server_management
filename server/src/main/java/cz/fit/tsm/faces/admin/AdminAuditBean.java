@@ -69,12 +69,10 @@ public class AdminAuditBean implements Serializable {
 	}
 
 	private String displayName(User user) {
-		String first = user.getFirstName();
-		String last = user.getLastName();
-		if (first != null || last != null) {
-			return ((first == null ? "" : first) + " " + (last == null ? "" : last)).trim();
-		}
-		return user.getUsername();
+		String first = user.getFirstName() == null ? "" : user.getFirstName();
+		String last = user.getLastName() == null ? "" : user.getLastName();
+		String full = (first + " " + last).trim();
+		return full.isEmpty() ? user.getUsername() : full;
 	}
 
 	/** A single audit row shaped for the viewer. */

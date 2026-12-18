@@ -51,4 +51,22 @@ class AdminAuditBeanTest {
 		assertThat(rows.get(1).actor()).isEqualTo(ghostId.toString());
 		assertThat(rows.get(1).action()).isEqualTo("GENERATED IMPORT_STUDENTS (op 22222222)");
 	}
+
+	@Test
+	void getEntries_blankName_fallsBackToUsername() {
+		UUID id = UUID.randomUUID();
+		AuditLog row = new AuditLog(id, "CONFIRMED CREATE_COURSE (op 33333333)");
+
+		AuditLogRepository auditLogRepository = mock(AuditLogRepository.class);
+		UserRepository userRepository = mock(UserRepository.class);
+		when(auditLogRepository.findTop100ByOrderByCreatedAtDesc()).thenReturn(List.of(row));
+		// first/last are empty strings (non-null) -> must fall back to username, not blank
+		when(userRepository.findById(eq(id)))
+				.thenReturn(Optional.of(new User("", "", "svc@x.com", "h",
+						UserRole.ADMIN, "svcacct", UserStatus.ACTIVE)));
+
+		AdminAuditBean bean = new AdminAuditBean(auditLogRepository, userRepository);
+
+		assertThat(bean.getEntries().get(0).actor()).isEqualTo("svcacct");
+	}
 }
