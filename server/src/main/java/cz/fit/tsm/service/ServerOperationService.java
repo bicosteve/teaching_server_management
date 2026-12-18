@@ -149,10 +149,10 @@ public class ServerOperationService {
 					operation.markCompleted(IssuedCredentialCodec.encode(importResult.credentials()));
 				}
 				// On a mid-loop failure we mark the op FAILED but do NOT roll back:
-				// logins already deactivated earlier in the loop had their OS accounts
-				// genuinely deleted (the client reported them), so committing their
-				// INACTIVE state keeps the DB aligned with disk. A new DELETE_STUDENTS
-				// op handles any remaining logins. (Same pattern as IMPORT_STUDENTS.)
+				// students already created/updated earlier in the loop had their OS
+				// accounts genuinely provisioned (the client reported them), so
+				// committing their imported state keeps the DB aligned with disk. A new
+				// IMPORT_STUDENTS op handles any remaining students.
 				catch (RuntimeException ex) {
 					log.error("reportExecutionFeedback: import execution failed for op={}: {}", operationId, ex.toString());
 					operation.markFailed("Import execution failed: " + ex.getMessage());
@@ -172,10 +172,10 @@ public class ServerOperationService {
 					operation.markCompleted(result);
 				}
 				// On a mid-loop failure we mark the op FAILED but do NOT roll back:
-				// logins already deactivated earlier in the loop had their OS accounts
-				// genuinely deleted (the client reported them), so committing their
-				// INACTIVE state keeps the DB aligned with disk. A new DELETE_STUDENTS
-				// op handles any remaining logins. (Same pattern as IMPORT_STUDENTS.)
+				// team members already provisioned earlier in the loop had their OS
+				// group memberships genuinely applied (the client reported them), so
+				// committing that state keeps the DB aligned with disk. A new
+				// IMPORT_TEAMS op handles any remaining members.
 				catch (RuntimeException ex) {
 					log.error("reportExecutionFeedback: team import execution failed for op={}: {}", operationId, ex.toString());
 					operation.markFailed("Import execution failed: " + ex.getMessage());
