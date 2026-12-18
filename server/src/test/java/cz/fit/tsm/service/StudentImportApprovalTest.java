@@ -198,7 +198,8 @@ class StudentImportApprovalTest {
 
 		ServerOperationService svc = new ServerOperationService(
 				opRepo, opCourseRepo, opProjectRepo, courseRepo, userRepo, importService, teamImportService,
-				teamProvisioningView, studentDeletionView, folderProvisioningView, submissionScanView, enrollmentRepo);
+				teamProvisioningView, studentDeletionView, folderProvisioningView, submissionScanView, enrollmentRepo,
+				null, null);
 
 		svc.approve(opId, adminId);
 

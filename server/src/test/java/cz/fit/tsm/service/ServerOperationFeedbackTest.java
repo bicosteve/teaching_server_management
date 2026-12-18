@@ -94,7 +94,9 @@ class ServerOperationFeedbackTest {
 			studentDeletionView,
 			folderProvisioningView,
 			submissionScanView,
-			enrollmentRepository);
+			enrollmentRepository,
+			null,
+			null);
 	}
 
 	private ServerOperation approvedCreateCourseOp() {

@@ -20,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 import cz.fit.tsm.dto.ServerOperationResponse;
 import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.CourseStatus;
+import cz.fit.tsm.model.FirewallRules;
 import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationCourse;
 import cz.fit.tsm.model.ServerOperationStatus;
@@ -28,10 +29,12 @@ import cz.fit.tsm.model.ServerOperationProject;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.repository.CourseRepository;
+import cz.fit.tsm.repository.FirewallRulesRepository;
 import cz.fit.tsm.repository.EnrollmentRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
+import cz.fit.tsm.repository.ServerOperationTeamRepository;
 import cz.fit.tsm.repository.UserRepository;
 
 @Service
@@ -51,6 +54,8 @@ public class ServerOperationService {
 	private final FolderProvisioningView folderProvisioningView;
 	private final SubmissionScanView submissionScanView;
 	private final EnrollmentRepository enrollmentRepository;
+	private final ServerOperationTeamRepository serverOperationTeamRepository;
+	private final FirewallRulesRepository firewallRulesRepository;
 
 	public ServerOperationService(ServerOperationRepository serverOperationRepository,
 			ServerOperationCourseRepository serverOperationCourseRepository,
@@ -63,7 +68,9 @@ public class ServerOperationService {
 			StudentDeletionView studentDeletionView,
 			FolderProvisioningView folderProvisioningView,
 			SubmissionScanView submissionScanView,
-			EnrollmentRepository enrollmentRepository) {
+			EnrollmentRepository enrollmentRepository,
+			ServerOperationTeamRepository serverOperationTeamRepository,
+			FirewallRulesRepository firewallRulesRepository) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
 		this.serverOperationProjectRepository = serverOperationProjectRepository;
@@ -76,6 +83,8 @@ public class ServerOperationService {
 		this.folderProvisioningView = folderProvisioningView;
 		this.submissionScanView = submissionScanView;
 		this.enrollmentRepository = enrollmentRepository;
+		this.serverOperationTeamRepository = serverOperationTeamRepository;
+		this.firewallRulesRepository = firewallRulesRepository;
 	}
 
 	@Transactional(readOnly = true)
@@ -257,6 +266,13 @@ public class ServerOperationService {
 				// course-lifecycle ops below). Just record the result.
 				operation.markCompleted(result);
 			}
+			else if (operation.getType() == ServerOperationType.WRITE_FIREWALL_RULES) {
+				// Firewall files are a client side-effect (no course status). Record
+				// the result and flip the team's last_write_status to WRITTEN, unless a
+				// newer save has already superseded this op (staleness guard).
+				operation.markCompleted(result);
+				applyFirewallWriteStatus(operation, "WRITTEN");
+			}
 			else {
 				operation.markCompleted(result);
 				applySuccessfulExecution(operation);
@@ -266,6 +282,12 @@ public class ServerOperationService {
 			// Failure: mark FAILED but leave the linked course untouched —
 			// folder provisioning never owns course status.
 			operation.markFailed(result);
+		}
+		else if (operation.getType() == ServerOperationType.WRITE_FIREWALL_RULES) {
+			// Failure: mark FAILED and flip the team's last_write_status to FAILED
+			// (no course status); the teacher can re-save to re-enqueue.
+			operation.markFailed(result);
+			applyFirewallWriteStatus(operation, "FAILED");
 		}
 		else {
 			operation.markFailed(result);
@@ -324,6 +346,36 @@ public class ServerOperationService {
 		if (operation.getStatus() != ServerOperationStatus.APPROVED) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT, "Only approved operations can receive execution feedback");
 		}
+	}
+
+	/**
+	 * Flip the team's firewall last_write_status to {@code status} for a
+	 * WRITE_FIREWALL_RULES op's feedback, unless a newer save has already
+	 * superseded this op (the row's updatedAt is strictly after the op's
+	 * createdAt). The DB row is the source of truth; a stale late feedback must
+	 * never stomp a fresher save's PENDING state.
+	 */
+	private void applyFirewallWriteStatus(ServerOperation operation, String status) {
+		UUID teamId = serverOperationTeamRepository.findByOperationId(operation.getId())
+				.map(link -> link.getTeamId())
+				.orElse(null);
+		if (teamId == null) {
+			log.warn("applyFirewallWriteStatus: op={} has no linked team — skipping status flip", operation.getId());
+			return;
+		}
+		FirewallRules row = firewallRulesRepository.findByTeamId(teamId).orElse(null);
+		if (row == null) {
+			log.warn("applyFirewallWriteStatus: no firewall_rules row for team={} (op={}) — skipping", teamId, operation.getId());
+			return;
+		}
+		if (row.getUpdatedAt() != null && operation.getCreatedAt() != null
+				&& row.getUpdatedAt().isAfter(operation.getCreatedAt())) {
+			log.info("applyFirewallWriteStatus: op={} is stale (row updated {} after op created {}) — not stomping",
+					operation.getId(), row.getUpdatedAt(), operation.getCreatedAt());
+			return;
+		}
+		row.setLastWriteStatus(status);
+		firewallRulesRepository.save(row);
 	}
 
 	private void applySuccessfulExecution(ServerOperation operation) {
