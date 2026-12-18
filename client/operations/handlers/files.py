@@ -20,6 +20,7 @@ from operations.shell import run_sudo
 
 FILE_PERMISSION = {
 	"COURSE_GROUP_ONLY": "2770",
+	"PRIVATE_USER_ONLY": "0700",
 }
 
 # Canonical folder grammars admitted under FILES_ROOT. Each tuple is a sequence
@@ -70,6 +71,49 @@ def require_under_files_root(path: Path) -> Path:
 		if all(_segment_matches(m, p) for m, p in zip(grammar, parts)):
 			return path
 	raise ValueError(f"Path is not a recognised folder shape under {FILES_ROOT}: {path}")
+
+
+def _course_root(course_name: str, academic_year: str) -> Path:
+	course = slugify(course_name)
+	year = slugify(academic_year)
+	if not course or not year:
+		raise ValueError("Cannot derive path from empty course name or academic_year")
+	return Path(FILES_ROOT) / year / course
+
+
+def assignment_submission_path(
+	course_name: str, academic_year: str, assignment_name: str, login: str
+) -> Path:
+	"""Private per-student assignment drop: <root>/assignments/<slug>/<login>."""
+	assignment = slugify(assignment_name)
+	if not assignment:
+		raise ValueError("Cannot derive path from empty assignment name")
+	path = _course_root(course_name, academic_year) / "assignments" / assignment / login
+	return require_under_files_root(path)
+
+
+def team_workspace_path(
+	course_name: str, academic_year: str, project_name: str, team_name: str
+) -> Path:
+	"""Shared team workspace: <root>/projects/<slug>/<team-slug>/workspace."""
+	return require_under_files_root(_team_root(course_name, academic_year, project_name, team_name) / "workspace")
+
+
+def team_submission_path(
+	course_name: str, academic_year: str, project_name: str, team_name: str
+) -> Path:
+	"""Shared team submission: <root>/projects/<slug>/<team-slug>/submission."""
+	return require_under_files_root(_team_root(course_name, academic_year, project_name, team_name) / "submission")
+
+
+def _team_root(
+	course_name: str, academic_year: str, project_name: str, team_name: str
+) -> Path:
+	project = slugify(project_name)
+	team = slugify(team_name)
+	if not project or not team:
+		raise ValueError("Cannot derive path from empty project or team name")
+	return _course_root(course_name, academic_year) / "projects" / project / team
 
 
 class CourseDirectoryManager:

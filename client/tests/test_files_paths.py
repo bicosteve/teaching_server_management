@@ -7,7 +7,12 @@ from pathlib import Path
 import pytest
 
 from config import FILES_ROOT
-from operations.handlers.files import require_under_files_root
+from operations.handlers.files import (
+    assignment_submission_path,
+    require_under_files_root,
+    team_submission_path,
+    team_workspace_path,
+)
 
 ROOT = Path(FILES_ROOT)
 
@@ -67,3 +72,42 @@ def test_rejects_bad_login_segment():
 def test_rejects_outside_root():
     with pytest.raises(ValueError):
         require_under_files_root(Path("/etc/passwd"))
+
+
+# --- Task 2: canonical path helpers ---
+
+
+def test_assignment_submission_path():
+    assert assignment_submission_path("PA1", "2026/2027", "Lab 1", "ann") == (
+        ROOT / "2026-2027" / "pa1" / "assignments" / "lab-1" / "ann"
+    )
+
+
+def test_team_workspace_path():
+    assert team_workspace_path("PA1", "2026/2027", "Proj A", "Alpha Team") == (
+        ROOT / "2026-2027" / "pa1" / "projects" / "proj-a" / "alpha-team" / "workspace"
+    )
+
+
+def test_team_submission_path():
+    assert team_submission_path("PA1", "2026/2027", "Proj A", "Alpha Team") == (
+        ROOT / "2026-2027" / "pa1" / "projects" / "proj-a" / "alpha-team" / "submission"
+    )
+
+
+def test_helper_rejects_empty_slug():
+    with pytest.raises(ValueError):
+        assignment_submission_path("", "2026/2027", "Lab 1", "ann")
+
+
+def test_helper_result_validated_under_root():
+    # Each helper's output passes the guard (it is validated internally).
+    assert require_under_files_root(
+        assignment_submission_path("PA1", "2026/2027", "Lab 1", "ann")
+    )
+    assert require_under_files_root(
+        team_workspace_path("PA1", "2026/2027", "Proj A", "Alpha Team")
+    )
+    assert require_under_files_root(
+        team_submission_path("PA1", "2026/2027", "Proj A", "Alpha Team")
+    )
