@@ -10,6 +10,4 @@ import cz.fit.tsm.model.FirewallRules;
 public interface FirewallRulesRepository extends JpaRepository<FirewallRules, UUID> {
 
 	Optional<FirewallRules> findByTeamId(UUID teamId);
-
-	boolean existsByTeamId(UUID teamId);
 }

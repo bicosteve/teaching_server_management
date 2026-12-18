@@ -116,6 +116,23 @@ CREATE TABLE IF NOT EXISTS server_operation_projects (
 	project_id UUID NOT NULL REFERENCES projects (id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS server_operation_teams (
+	operation_id UUID PRIMARY KEY REFERENCES server_operations (id) ON DELETE CASCADE,
+	team_id UUID NOT NULL REFERENCES teams (id) ON DELETE CASCADE
+);
+
+-- F9/F10: one firewall rule set per team (source of truth; the client writes
+-- the files, the server only stores/validates the text). last_write_status +
+-- updated_at back the write-feedback staleness guard.
+CREATE TABLE IF NOT EXISTS firewall_rules (
+	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+	team_id UUID NOT NULL UNIQUE REFERENCES teams (id) ON DELETE CASCADE,
+	iptables_rules TEXT,
+	hosts_allow TEXT,
+	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	last_write_status TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS audit_logs (
 	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 	user_id UUID NOT NULL REFERENCES users (id),
@@ -148,6 +165,7 @@ CREATE INDEX IF NOT EXISTS idx_server_operations_requested_by ON server_operatio
 CREATE INDEX IF NOT EXISTS idx_server_operations_approved_by ON server_operations (approved_by);
 CREATE INDEX IF NOT EXISTS idx_server_operation_courses_course_id ON server_operation_courses (course_id);
 CREATE INDEX IF NOT EXISTS idx_server_operation_projects_project_id ON server_operation_projects (project_id);
+CREATE INDEX IF NOT EXISTS idx_server_operation_teams_team_id ON server_operation_teams (team_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id ON audit_logs (user_id);
 CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user_id ON password_reset_tokens (user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_users_admission_number ON users (admission_number) WHERE admission_number IS NOT NULL;

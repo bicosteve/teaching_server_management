@@ -47,7 +47,9 @@ class FirewallRuleValidatorTest {
 				"-A INPUT | sh",
 				"-A INPUT & x",
 				"-A INPUT < /etc",
-				"-A INPUT > /etc" }) {
+				"-A INPUT > /etc",
+				"-A INPUT\r",
+				"-A INPUT \u0000 x" }) {
 			FirewallRuleValidator.ValidationResult r = validator.validateIptables(bad);
 			assertThat(r.valid()).as("input: %s", bad).isFalse();
 			assertThat(r.errorKey()).as("input: %s", bad).isEqualTo("teacher.firewall.invalid.injection");
