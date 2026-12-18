@@ -12,6 +12,7 @@ import java.util.List;
 
 import org.primefaces.event.FileUploadEvent;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.annotation.SessionScope;
 import org.springframework.web.server.ResponseStatusException;
@@ -23,6 +24,7 @@ import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.faces.common.Messages;
+import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.service.EnrollmentQueryService;
 import cz.fit.tsm.service.StudentAccountDeletionService;
@@ -65,6 +67,7 @@ public class TeacherStudentBean implements Serializable {
 		this.studentAccountDeletionService = studentAccountDeletionService;
 	}
 
+	@PreAuthorize("hasRole('TEACHER')")
 	public void handleUpload(FileUploadEvent event) {
 		UserResponse user = homeBean.getCurrentUser();
 		CourseResponse course = courseBean.getSelectedCourse();
@@ -104,16 +107,20 @@ public class TeacherStudentBean implements Serializable {
 	 * import summary. Empty when no course is selected.
 	 */
 	public List<UserResponse> getEnrolledStudents() {
-		UserResponse user = homeBean.getCurrentUser();
 		CourseResponse course = courseBean.getSelectedCourse();
-		if (user == null || course == null) {
+		if (course == null) {
 			return List.of();
 		}
-		return enrollmentQueryService.listEnrolled(course.id(), user.id());
+		return enrollmentQueryService.listEnrolledReadable(homeBean.getCurrentPrincipal(), course.id());
 	}
 
 	public boolean isHasResult() {
 		return result != null;
+	}
+
+	public boolean isReadOnly() {
+		UserResponse u = homeBean.getCurrentUser();
+		return u != null && u.role() == UserRole.TA;
 	}
 
 	/** Localised one-line summary of the import counts for the view. */

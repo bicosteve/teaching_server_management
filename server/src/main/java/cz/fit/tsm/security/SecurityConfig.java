@@ -6,6 +6,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -17,6 +18,7 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
 
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
 public class SecurityConfig {
 
 	@Bean
@@ -38,6 +40,7 @@ public class SecurityConfig {
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(auth -> auth
 						.requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh").permitAll()
+						.requestMatchers(PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/api/teacher/**")).hasAnyRole("TEACHER", "TA")
 						.requestMatchers(path("/api/teacher"), path("/api/teacher/**")).hasRole("TEACHER")
 						.requestMatchers(path("/api/admin"), path("/api/admin/**")).hasRole("ADMIN")
 						.requestMatchers(path("/api/student"), path("/api/student/**")).hasRole("STUDENT")
@@ -66,6 +69,7 @@ public class SecurityConfig {
 						.requestMatchers("/not-found", "/not-found.xhtml", "/error").permitAll()
 						.requestMatchers("/forbidden", "/forbidden.xhtml").authenticated()
 						.requestMatchers(HttpMethod.GET, "/", "/index", "/index.xhtml").permitAll()
+						.requestMatchers(PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/teacher/**")).hasAnyRole("TEACHER", "TA")
 						.requestMatchers(path("/teacher"), path("/teacher/**")).hasRole("TEACHER")
 						.requestMatchers(path("/admin"), path("/admin/**")).hasRole("ADMIN")
 						.requestMatchers(path("/student"), path("/student/**")).hasRole("STUDENT")

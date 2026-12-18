@@ -51,6 +51,7 @@ public class TeacherStudentController {
 		this.studentAccountDeletionService = studentAccountDeletionService;
 	}
 
+	@PreAuthorize("hasRole('TEACHER')")
 	@PostMapping(path = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
 	public StudentImportResultResponse importCsv(@AuthenticationPrincipal UserPrincipal principal,
 			@PathVariable UUID courseId, @RequestParam("file") MultipartFile file) {

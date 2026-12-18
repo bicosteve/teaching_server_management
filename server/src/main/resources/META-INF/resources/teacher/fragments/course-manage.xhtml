@@ -26,7 +26,8 @@
 			<div class="flex flex-nowrap gap-2 flex-none">
 				<p:commandButton value="#{msg['teacher.course.save']}" icon="pi pi-check"
 					action="#{teacherCourseBean.saveManagedCourse}"
-					update=":appShell:appNav :appShell:appContent" process="@form"/>
+					update=":appShell:appNav :appShell:appContent" process="@form"
+					rendered="#{not teacherCourseBean.readOnly}"/>
 				<p:commandButton value="#{msg['teacher.course.cancel']}" icon="pi pi-times"
 					action="#{teacherCourseBean.cancelManage}"
 					update=":appShell:appNav :appShell:appContent" process="@this" immediate="true"
@@ -34,7 +35,8 @@
 				<p:commandButton value="#{msg['teacher.course.remove']}" icon="pi pi-trash"
 					action="#{teacherCourseBean.removeManagedCourse}"
 					update=":appShell:appNav :appShell:appContent" process="@this"
-					styleClass="ui-button-danger">
+					styleClass="ui-button-danger"
+					rendered="#{not teacherCourseBean.readOnly}">
 					<p:confirm header="#{msg['teacher.course.removeConfirmHeader']}"
 						message="#{msg['teacher.course.removeConfirm']}" icon="pi pi-exclamation-triangle"/>
 				</p:commandButton>

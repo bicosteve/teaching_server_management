@@ -25,6 +25,7 @@ import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
+import cz.fit.tsm.security.UserPrincipal;
 import cz.fit.tsm.service.EnrollmentQueryService;
 import cz.fit.tsm.service.StudentAccountDeletionService;
 import cz.fit.tsm.service.StudentImportService;
@@ -95,9 +96,11 @@ class TeacherStudentBeanTest {
 		EnrollmentQueryService enrollmentQueryService = Mockito.mock(EnrollmentQueryService.class);
 		StudentAccountDeletionService deletionService = Mockito.mock(StudentAccountDeletionService.class);
 
+		UserPrincipal principal = Mockito.mock(UserPrincipal.class);
 		when(homeBean.getCurrentUser()).thenReturn(teacher);
+		when(homeBean.getCurrentPrincipal()).thenReturn(principal);
 		when(courseBean.getSelectedCourse()).thenReturn(course);
-		when(enrollmentQueryService.listEnrolled(courseId, teacherId))
+		when(enrollmentQueryService.listEnrolledReadable(principal, courseId))
 				.thenReturn(List.of(marked1, marked2, active));
 
 		TeacherStudentBean bean = new TeacherStudentBean(

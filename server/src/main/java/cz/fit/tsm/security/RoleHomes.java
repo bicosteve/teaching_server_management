@@ -12,6 +12,7 @@ public final class RoleHomes {
 			case ADMIN -> "/admin/index";
 			case TEACHER -> "/teacher/index";
 			case STUDENT -> "/student/index";
+			case TA -> "/teacher/index";
 		};
 	}
 
