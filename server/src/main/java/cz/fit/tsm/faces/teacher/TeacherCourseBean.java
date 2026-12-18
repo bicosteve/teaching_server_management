@@ -25,6 +25,7 @@ import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.security.UserPrincipal;
 import cz.fit.tsm.service.AssistantScopeService;
 import cz.fit.tsm.service.CourseService;
+import cz.fit.tsm.service.FolderProvisioningService;
 import jakarta.inject.Named;
 
 @Named
@@ -39,6 +40,7 @@ public class TeacherCourseBean implements Serializable {
 	private final HomeBean homeBean;
 	private final TeacherNavBean nav;
 	private final AssistantScopeService assistantScopeService;
+	private final FolderProvisioningService folderProvisioningService;
 
 	private String editId;
 	private String name;
@@ -48,11 +50,13 @@ public class TeacherCourseBean implements Serializable {
 	private List<CourseResponse> courses = Collections.emptyList();
 
 	public TeacherCourseBean(CourseService courseService, HomeBean homeBean, @Lazy TeacherNavBean nav,
-			AssistantScopeService assistantScopeService) {
+			AssistantScopeService assistantScopeService,
+			FolderProvisioningService folderProvisioningService) {
 		this.courseService = courseService;
 		this.homeBean = homeBean;
 		this.nav = nav;
 		this.assistantScopeService = assistantScopeService;
+		this.folderProvisioningService = folderProvisioningService;
 		reloadCourses();
 		prepareCreate();
 	}
@@ -161,6 +165,23 @@ public class TeacherCourseBean implements Serializable {
 		}
 		catch (ResponseStatusException ex) {
 			Messages.error(ex.getReason() != null ? ex.getReason() : Messages.get("teacher.course.manageRemoveFailed"));
+		}
+	}
+
+	@PreAuthorize("hasRole('TEACHER')")
+	public void provisionFolders() {
+		UserResponse user = homeBean.getCurrentUser();
+		if (user == null || selectedCourse == null) {
+			Messages.errorKey("teacher.course.forbidden");
+			return;
+		}
+		try {
+			folderProvisioningService.requestProvisioning(selectedCourse.id(), user.id());
+			Messages.infoKey("teacher.course.provisionRequested");
+		}
+		catch (ResponseStatusException ex) {
+			Messages.error(ex.getReason() != null ? ex.getReason()
+					: Messages.get("teacher.course.provisionFailed"));
 		}
 	}
 

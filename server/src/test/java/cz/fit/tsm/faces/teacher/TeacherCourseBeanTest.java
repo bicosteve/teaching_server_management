@@ -18,6 +18,7 @@ import cz.fit.tsm.model.CourseStatus;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.service.AssistantScopeService;
 import cz.fit.tsm.service.CourseService;
+import cz.fit.tsm.service.FolderProvisioningService;
 import cz.fit.tsm.security.UserPrincipal;
 import jakarta.faces.application.Application;
 import jakarta.faces.context.FacesContext;
@@ -49,7 +50,13 @@ class TeacherCourseBeanTest {
 
 	private TeacherCourseBean newBean(CourseService courseService, HomeBean homeBean, TeacherNavBean nav,
 			AssistantScopeService ass) {
-		return new TeacherCourseBean(courseService, homeBean, nav, ass);
+		return new TeacherCourseBean(courseService, homeBean, nav, ass,
+				mock(FolderProvisioningService.class));
+	}
+
+	private TeacherCourseBean newBean(CourseService courseService, HomeBean homeBean, TeacherNavBean nav,
+			AssistantScopeService ass, FolderProvisioningService folderProvisioningService) {
+		return new TeacherCourseBean(courseService, homeBean, nav, ass, folderProvisioningService);
 	}
 
 	// --- isReadOnly() ---
@@ -144,5 +151,42 @@ class TeacherCourseBeanTest {
 
 		assertTrue(result);
 		assertEquals(courseX, bean.getSelectedCourse().id());
+	}
+
+	// --- provisionFolders() ---
+
+	@Test
+	void provisionFolders_delegatesToService() {
+		UUID teacherId = UUID.randomUUID();
+		UUID courseId = UUID.randomUUID();
+
+		HomeBean homeBean = mock(HomeBean.class);
+		UserPrincipal principal = mock(UserPrincipal.class);
+		when(principal.getRole()).thenReturn(UserRole.TEACHER);
+		when(principal.getId()).thenReturn(teacherId);
+		when(homeBean.getCurrentPrincipal()).thenReturn(principal);
+
+		UserResponse teacherUser = new UserResponse(
+				teacherId, "Teacher", "User", "t@test.com", "teacher",
+				UserRole.TEACHER, null, null);
+		when(homeBean.getCurrentUser()).thenReturn(teacherUser);
+
+		AssistantScopeService scopeService = mock(AssistantScopeService.class);
+		when(scopeService.canRead(principal, courseId)).thenReturn(true);
+
+		CourseResponse managed = new CourseResponse(
+				courseId, "PA1", "desc", "2026/2027", CourseStatus.SYNCED);
+		CourseService courseService = mock(CourseService.class);
+		when(courseService.getReadableCourse(principal, courseId)).thenReturn(managed);
+
+		FolderProvisioningService folderProvisioningService = mock(FolderProvisioningService.class);
+
+		TeacherCourseBean bean = newBean(courseService, homeBean, mock(TeacherNavBean.class),
+				scopeService, folderProvisioningService);
+		bean.selectCourse(courseId);
+
+		bean.provisionFolders();
+
+		verify(folderProvisioningService).requestProvisioning(courseId, teacherId);
 	}
 }
