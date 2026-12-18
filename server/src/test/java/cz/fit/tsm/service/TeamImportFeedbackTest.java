@@ -21,6 +21,8 @@ import org.mockito.Mockito;
 import cz.fit.tsm.dto.ImportOutcome;
 import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.StudentImportRowOutcome;
+import cz.fit.tsm.model.Course;
+import cz.fit.tsm.model.CourseStatus;
 import cz.fit.tsm.model.Project;
 import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationStatus;
@@ -80,6 +82,10 @@ class TeamImportFeedbackTest {
         Project project = new Project(COURSE_ID, "Project A", "TEAM", java.time.Instant.now());
         setIdViaReflection(project, PROJECT_ID);
         when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(project));
+
+		Course course = new Course(UUID.randomUUID(), "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		setIdViaReflection(course, COURSE_ID);
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
 
         when(teamRepository.save(any(Team.class))).thenAnswer(inv -> {
             Team t = inv.getArgument(0);
@@ -231,4 +237,29 @@ class TeamImportFeedbackTest {
         assertEquals(ann.getId(), captor.getValue().getStudentId());
         assertEquals(1, response.created());
     }
+
+	/**
+	 * (F8 Task 6) A newly-created team's cosmetic storage_path must use the
+	 * canonical slug SHAPE so the stored label mirrors the on-disk tree the
+	 * client builds: <FILES_ROOT>/<year-slug>/<course-slug>/projects/<project-slug>/<team-slug>.
+	 * The path is a display mirror only (never compared against disk), so this
+	 * asserts shape — derived from course year/name, project name, team name —
+	 * not byte-equality with the client's slugify.
+	 */
+	@Test
+	void feedbackSuccess_newTeam_usesCanonicalStoragePathShape() {
+		student("A001", "ann");
+		ServerOperation op = teamOp(new ParsedTeamRow(1, "Alpha", "A001"));
+
+		when(teamRepository.findByProjectIdAndName(PROJECT_ID, "Alpha")).thenReturn(Optional.empty());
+
+		service.executeApproved(PROJECT_ID, op, List.of("ann"));
+
+		ArgumentCaptor<Team> teamCaptor = ArgumentCaptor.forClass(Team.class);
+		verify(teamRepository).save(teamCaptor.capture());
+		// Course "PA1" / "2026/2027", project "Project A", team "Alpha".
+		assertEquals(
+				"/srv/teaching-server-management/2026-2027/pa1/projects/project-a/alpha",
+				teamCaptor.getValue().getStoragePath());
+	}
 }

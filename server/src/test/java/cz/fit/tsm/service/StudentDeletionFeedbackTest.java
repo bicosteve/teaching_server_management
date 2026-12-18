@@ -54,6 +54,7 @@ class StudentDeletionFeedbackTest {
 	private TeamImportService teamImportService;
 	private TeamProvisioningView teamProvisioningView;
 	private StudentDeletionView studentDeletionView;
+	private FolderProvisioningView folderProvisioningView;
 	private EnrollmentRepository enrollmentRepository;
 	private ServerOperationService service;
 
@@ -68,6 +69,7 @@ class StudentDeletionFeedbackTest {
 		teamImportService = Mockito.mock(TeamImportService.class);
 		teamProvisioningView = Mockito.mock(TeamProvisioningView.class);
 		studentDeletionView = Mockito.mock(StudentDeletionView.class);
+		folderProvisioningView = Mockito.mock(FolderProvisioningView.class);
 		enrollmentRepository = Mockito.mock(EnrollmentRepository.class);
 
 		service = new ServerOperationService(
@@ -80,6 +82,7 @@ class StudentDeletionFeedbackTest {
 			teamImportService,
 			teamProvisioningView,
 			studentDeletionView,
+			folderProvisioningView,
 			enrollmentRepository);
 	}
 

@@ -45,6 +45,7 @@ import cz.fit.tsm.security.UserPrincipal;
 import cz.fit.tsm.service.CourseService;
 import cz.fit.tsm.service.JwtService;
 import cz.fit.tsm.service.AssistantScopeService;
+import cz.fit.tsm.service.FolderProvisioningService;
 import jakarta.faces.application.Application;
 import jakarta.faces.context.FacesContext;
 
@@ -232,7 +233,13 @@ class BeanGuardConfig {
  }
 
     @Bean
-    TeacherCourseBean teacherCourseBean(CourseService cs, HomeBean hb, TeacherNavBean n, AssistantScopeService ass) {
-        return new TeacherCourseBean(cs, hb, n, ass);
+    FolderProvisioningService folderProvisioningService() {
+        return mock(FolderProvisioningService.class);
+    }
+
+    @Bean
+    TeacherCourseBean teacherCourseBean(CourseService cs, HomeBean hb, TeacherNavBean n, AssistantScopeService ass,
+            FolderProvisioningService fps) {
+        return new TeacherCourseBean(cs, hb, n, ass, fps);
     }
 }

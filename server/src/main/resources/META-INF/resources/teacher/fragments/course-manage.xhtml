@@ -28,6 +28,11 @@
 					action="#{teacherCourseBean.saveManagedCourse}"
 					update=":appShell:appNav :appShell:appContent" process="@form"
 					rendered="#{not teacherCourseBean.readOnly}"/>
+				<p:commandButton value="#{msg['teacher.course.provisionFolders']}" icon="pi pi-folder-open"
+					action="#{teacherCourseBean.provisionFolders}"
+					update=":appShell:appContent" process="@this"
+					styleClass="ui-button-outlined"
+					rendered="#{not teacherCourseBean.readOnly}"/>
 				<p:commandButton value="#{msg['teacher.course.cancel']}" icon="pi pi-times"
 					action="#{teacherCourseBean.cancelManage}"
 					update=":appShell:appNav :appShell:appContent" process="@this" immediate="true"

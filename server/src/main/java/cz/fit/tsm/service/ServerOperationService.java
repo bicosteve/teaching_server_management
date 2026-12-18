@@ -48,6 +48,7 @@ public class ServerOperationService {
 	private final TeamImportService teamImportService;
 	private final TeamProvisioningView teamProvisioningView;
 	private final StudentDeletionView studentDeletionView;
+	private final FolderProvisioningView folderProvisioningView;
 	private final EnrollmentRepository enrollmentRepository;
 
 	public ServerOperationService(ServerOperationRepository serverOperationRepository,
@@ -59,6 +60,7 @@ public class ServerOperationService {
 			TeamImportService teamImportService,
 			TeamProvisioningView teamProvisioningView,
 			StudentDeletionView studentDeletionView,
+			FolderProvisioningView folderProvisioningView,
 			EnrollmentRepository enrollmentRepository) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
@@ -69,6 +71,7 @@ public class ServerOperationService {
 		this.teamImportService = teamImportService;
 		this.teamProvisioningView = teamProvisioningView;
 		this.studentDeletionView = studentDeletionView;
+		this.folderProvisioningView = folderProvisioningView;
 		this.enrollmentRepository = enrollmentRepository;
 	}
 
@@ -115,7 +118,12 @@ public class ServerOperationService {
 		assertPending(operation);
 		operation.markApproved(adminId);
 		serverOperationRepository.save(operation);
-		syncLinkedCourseStatus(operationId, CourseStatus.APPROVED);
+		// PROVISION_FOLDERS links its course DIRECTLY but must never own course
+		// status (folders are a pure client side-effect). The other course-linked
+		// ops drive the course lifecycle, so only they sync here.
+		if (operation.getType() != ServerOperationType.PROVISION_FOLDERS) {
+			syncLinkedCourseStatus(operationId, CourseStatus.APPROVED);
+		}
 		log.info("approve: op={} admin={} type={}", operationId, adminId, operation.getType());
 	}
 
@@ -125,7 +133,10 @@ public class ServerOperationService {
 		assertPending(operation);
 		operation.markRejected();
 		serverOperationRepository.save(operation);
-		syncLinkedCourseStatus(operationId, CourseStatus.REJECTED);
+		// See approve(): folder provisioning never mutates the linked course.
+		if (operation.getType() != ServerOperationType.PROVISION_FOLDERS) {
+			syncLinkedCourseStatus(operationId, CourseStatus.REJECTED);
+		}
 		log.info("reject: op={} admin={}", operationId, adminId);
 	}
 
@@ -226,10 +237,21 @@ public class ServerOperationService {
 					syncLinkedCourseStatus(operationId, CourseStatus.FAILED);
 				}
 			}
+			else if (operation.getType() == ServerOperationType.PROVISION_FOLDERS) {
+				// Folders are a client side-effect: no DB mutation to apply, and
+				// the linked course must NOT be flipped to SYNCED (unlike the
+				// course-lifecycle ops below). Just record the result.
+				operation.markCompleted(result);
+			}
 			else {
 				operation.markCompleted(result);
 				applySuccessfulExecution(operation);
 			}
+		}
+		else if (operation.getType() == ServerOperationType.PROVISION_FOLDERS) {
+			// Failure: mark FAILED but leave the linked course untouched —
+			// folder provisioning never owns course status.
+			operation.markFailed(result);
 		}
 		else {
 			operation.markFailed(result);
@@ -310,6 +332,7 @@ public class ServerOperationService {
 		Map<UUID, String> courseAcademicYears = loadLinkedCourseAcademicYears(operations);
 		Map<UUID, Map<String, Object>> teamProvisioning = loadTeamProvisioning(operations);
 		Map<UUID, Map<String, Object>> deletionProvisioning = loadDeletionProvisioning(operations);
+		Map<UUID, Map<String, Object>> folderProvisioning = loadFolderProvisioning(operations);
 		return operations.stream()
 				.map(op -> ServerOperationResponse.from(
 						op,
@@ -318,7 +341,8 @@ public class ServerOperationService {
 						courseNames.get(op.getId()),
 						courseAcademicYears.get(op.getId()),
 						teamProvisioning.get(op.getId()),
-						deletionProvisioning.get(op.getId())))
+						deletionProvisioning.get(op.getId()),
+						folderProvisioning.get(op.getId())))
 				.toList();
 	}
 
@@ -450,6 +474,38 @@ public class ServerOperationService {
 		Map<UUID, Map<String, Object>> result = new java.util.LinkedHashMap<>();
 		for (ServerOperation op : deleteOps) {
 			Map<String, Object> block = studentDeletionView.build(op);
+			if (block != null) {
+				result.put(op.getId(), block);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Resolves the PROVISION_FOLDERS provisioning block per operation LIVE from
+	 * the DB (course-linked), delegating the PII-free, enrolled-only resolution
+	 * to {@link FolderProvisioningView}.
+	 */
+	private Map<UUID, Map<String, Object>> loadFolderProvisioning(Collection<ServerOperation> operations) {
+		List<ServerOperation> folderOps = operations.stream()
+				.filter(op -> op.getType() == ServerOperationType.PROVISION_FOLDERS)
+				.toList();
+		if (folderOps.isEmpty()) {
+			return Map.of();
+		}
+		Map<UUID, UUID> courseByOperation = serverOperationCourseRepository
+				.findAllByOperationIdIn(folderOps.stream().map(ServerOperation::getId).toList()).stream()
+				.collect(Collectors.toMap(
+						ServerOperationCourse::getOperationId,
+						ServerOperationCourse::getCourseId,
+						(left, right) -> left));
+		Map<UUID, Map<String, Object>> result = new java.util.LinkedHashMap<>();
+		for (ServerOperation op : folderOps) {
+			UUID courseId = courseByOperation.get(op.getId());
+			if (courseId == null) {
+				continue;
+			}
+			Map<String, Object> block = folderProvisioningView.build(courseId);
 			if (block != null) {
 				result.put(op.getId(), block);
 			}

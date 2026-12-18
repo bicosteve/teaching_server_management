@@ -62,6 +62,7 @@ class ServerOperationFeedbackTest {
 	private TeamImportService teamImportService;
 	private TeamProvisioningView teamProvisioningView;
 	private StudentDeletionView studentDeletionView;
+	private FolderProvisioningView folderProvisioningView;
 	private EnrollmentRepository enrollmentRepository;
 	private ServerOperationService service;
 
@@ -76,6 +77,7 @@ class ServerOperationFeedbackTest {
 		teamImportService = Mockito.mock(TeamImportService.class);
 		teamProvisioningView = Mockito.mock(TeamProvisioningView.class);
 		studentDeletionView = Mockito.mock(StudentDeletionView.class);
+		folderProvisioningView = Mockito.mock(FolderProvisioningView.class);
 		enrollmentRepository = Mockito.mock(EnrollmentRepository.class);
 
 		service = new ServerOperationService(
@@ -88,6 +90,7 @@ class ServerOperationFeedbackTest {
 			teamImportService,
 			teamProvisioningView,
 			studentDeletionView,
+			folderProvisioningView,
 			enrollmentRepository);
 	}
 
@@ -339,5 +342,108 @@ class ServerOperationFeedbackTest {
 		}
 		assertEquals(Propagation.REQUIRES_NEW, tx.propagation(),
 			"executeApproved(UUID,ServerOperation,Collection) must use REQUIRES_NEW propagation");
+	}
+
+	/**
+	 * PROVISION_FOLDERS success marks the op COMPLETED and records the result,
+	 * but performs NO DB mutation — the folders are a client side-effect. In
+	 * particular the linked course must NOT be flipped to SYNCED.
+	 */
+	@Test
+	void provisionFolders_success_marksCompleted_noCourseMutation() {
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.PROVISION_FOLDERS, Map.of(),
+				ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		service.reportExecutionFeedback(OP_ID, true, "3 folder(s) created", List.of("ann"));
+
+		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+		assertEquals("3 folder(s) created", op.getExecutionResult());
+		// No course sync: folder provisioning never touches course state.
+		verify(courseRepository, never()).save(any(Course.class));
+	}
+
+	/**
+	 * PROVISION_FOLDERS failure marks the op FAILED and records the result,
+	 * with no course mutation.
+	 */
+	@Test
+	void provisionFolders_failure_marksFailed_noCourseMutation() {
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.PROVISION_FOLDERS, Map.of(),
+				ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		service.reportExecutionFeedback(OP_ID, false, "sudo failed", List.of());
+
+		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
+		verify(courseRepository, never()).save(any(Course.class));
+	}
+
+	/**
+	 * Approving a PROVISION_FOLDERS op must NOT touch the linked course's
+	 * status. Unlike IMPORT_TEAMS (which links a project, so the course sync
+	 * is a no-op), PROVISION_FOLDERS links the course DIRECTLY — so the
+	 * generic approve-path syncLinkedCourseStatus(APPROVED) would otherwise
+	 * knock a live SYNCED course down to APPROVED and strand it there (the
+	 * feedback branch deliberately never re-syncs). Folder provisioning never
+	 * owns course status.
+	 */
+	@Test
+	void provisionFolders_approve_leavesLinkedCourseSynced() {
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.PROVISION_FOLDERS, Map.of(),
+				ServerOperationStatus.PENDING, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		Course course = new Course(UUID.randomUUID(), "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		setIdViaReflection(course, COURSE_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+
+		service.approve(OP_ID, ADMIN_ID);
+
+		assertEquals(ServerOperationStatus.APPROVED, op.getStatus());
+		// Course must remain SYNCED: folder provisioning never owns course status.
+		assertEquals(CourseStatus.SYNCED, course.getStatus());
+		verify(courseRepository, never()).save(any(Course.class));
+	}
+
+	/**
+	 * Symmetric to approve: rejecting a PROVISION_FOLDERS op must also leave
+	 * the directly-linked course untouched (no REJECTED flip).
+	 */
+	@Test
+	void provisionFolders_reject_leavesLinkedCourseSynced() {
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.PROVISION_FOLDERS, Map.of(),
+				ServerOperationStatus.PENDING, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		Course course = new Course(UUID.randomUUID(), "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		setIdViaReflection(course, COURSE_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+
+		service.reject(OP_ID, ADMIN_ID);
+
+		assertEquals(ServerOperationStatus.REJECTED, op.getStatus());
+		assertEquals(CourseStatus.SYNCED, course.getStatus());
+		verify(courseRepository, never()).save(any(Course.class));
 	}
 }

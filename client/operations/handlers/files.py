@@ -4,13 +4,43 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from config import CHMOD, CHOWN, FILES_ROOT, MKDIR, MV, RM, RMDIR
+from config import (
+	CHMOD,
+	CHOWN,
+	FILES_ROOT,
+	MKDIR,
+	MV,
+	RM,
+	RMDIR,
+	SLUG_SEGMENT_PATTERN,
+	STUDENT_LOGIN_PATTERN,
+)
 from operations.handlers.groups import slugify
 from operations.shell import run_sudo
 
 FILE_PERMISSION = {
-	"COURSE_GROUP_ONLY": "2770", 
+	"COURSE_GROUP_ONLY": "2770",
+	"PRIVATE_USER_ONLY": "0700",
 }
+
+# Canonical folder grammars admitted under FILES_ROOT. Each tuple is a sequence
+# of segment matchers applied positionally to the path parts relative to
+# FILES_ROOT; "slug" and "login" are validated by pattern, any other string is
+# a literal segment matched exactly.
+_PATH_GRAMMARS = (
+	("slug", "slug"),  # {year}/{course} — course root
+	("slug", "slug", "assignments", "slug", "login"),  # assignment submission
+	("slug", "slug", "projects", "slug", "slug", "workspace"),  # team workspace
+	("slug", "slug", "projects", "slug", "slug", "submission"),  # team submission
+)
+
+
+def _segment_matches(matcher: str, value: str) -> bool:
+	if matcher == "slug":
+		return bool(SLUG_SEGMENT_PATTERN.fullmatch(value))
+	if matcher == "login":
+		return bool(STUDENT_LOGIN_PATTERN.fullmatch(value))
+	return matcher == value
 
 
 def course_directory_path(name: str, academic_year: str) -> Path:
@@ -22,15 +52,68 @@ def course_directory_path(name: str, academic_year: str) -> Path:
 
 
 def require_under_files_root(path: Path) -> Path:
-	"""Reject paths outside FILES_ROOT or not exactly {{year}}/{{course}}."""
+	"""Admit only the canonical folder grammars under FILES_ROOT.
+
+	Accepts {year}/{course} course roots plus the assignment-submission,
+	team-workspace, and team-submission shapes (see _PATH_GRAMMARS). Any path
+	outside FILES_ROOT, of unknown depth/shape, containing traversal, or whose
+	slug/login segments fail validation is rejected with ValueError.
+	"""
 	root = Path(FILES_ROOT)
 	try:
 		relative = path.resolve(strict=False).relative_to(root.resolve(strict=False))
 	except ValueError as exc:
 		raise ValueError(f"Path must be under {FILES_ROOT}: {path}") from exc
-	if len(relative.parts) != 2:
-		raise ValueError(f"Path must be {{year}}/{{course}} under {FILES_ROOT}: {path}")
-	return path
+	parts = relative.parts
+	for grammar in _PATH_GRAMMARS:
+		if len(parts) != len(grammar):
+			continue
+		if all(_segment_matches(m, p) for m, p in zip(grammar, parts)):
+			return path
+	raise ValueError(f"Path is not a recognised folder shape under {FILES_ROOT}: {path}")
+
+
+def _course_root(course_name: str, academic_year: str) -> Path:
+	course = slugify(course_name)
+	year = slugify(academic_year)
+	if not course or not year:
+		raise ValueError("Cannot derive path from empty course name or academic_year")
+	return Path(FILES_ROOT) / year / course
+
+
+def assignment_submission_path(
+	course_name: str, academic_year: str, assignment_name: str, login: str
+) -> Path:
+	"""Private per-student assignment drop: <root>/assignments/<slug>/<login>."""
+	assignment = slugify(assignment_name)
+	if not assignment:
+		raise ValueError("Cannot derive path from empty assignment name")
+	path = _course_root(course_name, academic_year) / "assignments" / assignment / login
+	return require_under_files_root(path)
+
+
+def team_workspace_path(
+	course_name: str, academic_year: str, project_name: str, team_name: str
+) -> Path:
+	"""Shared team workspace: <root>/projects/<slug>/<team-slug>/workspace."""
+	return require_under_files_root(_team_root(course_name, academic_year, project_name, team_name) / "workspace")
+
+
+def team_submission_path(
+	course_name: str, academic_year: str, project_name: str, team_name: str
+) -> Path:
+	"""Shared team submission: <root>/projects/<slug>/<team-slug>/submission."""
+	return require_under_files_root(_team_root(course_name, academic_year, project_name, team_name) / "submission")
+
+
+def _team_root(
+	course_name: str, academic_year: str, project_name: str, team_name: str
+) -> Path:
+	project = slugify(project_name)
+	team = slugify(team_name)
+	if not project or not team:
+		raise ValueError("Cannot derive path from empty project or team name")
+	return _course_root(course_name, academic_year) / "projects" / project / team
 
 
 class CourseDirectoryManager:
