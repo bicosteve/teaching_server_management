@@ -100,12 +100,11 @@ public class TeacherStudentBean implements Serializable {
 	 * import summary. Empty when no course is selected.
 	 */
 	public List<UserResponse> getEnrolledStudents() {
-		UserResponse user = homeBean.getCurrentUser();
 		CourseResponse course = courseBean.getSelectedCourse();
-		if (user == null || course == null) {
+		if (course == null) {
 			return List.of();
 		}
-		return enrollmentQueryService.listEnrolled(course.id(), user.id());
+		return enrollmentQueryService.listEnrolledReadable(homeBean.getCurrentPrincipal(), course.id());
 	}
 
 	public boolean isHasResult() {

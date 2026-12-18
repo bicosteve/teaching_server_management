@@ -36,7 +36,7 @@ public class TeacherCourseController {
 	@GetMapping
 	public List<CourseResponse> list(@AuthenticationPrincipal UserPrincipal principal) {
 		log.info("list: teacher={}", principal.getId());
-		return courseService.listCourses(principal.getId());
+		return courseService.listReadableCourses(principal);
 	}
 
 	@PreAuthorize("hasRole('TEACHER')")

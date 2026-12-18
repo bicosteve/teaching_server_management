@@ -6,6 +6,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
@@ -83,12 +84,17 @@ class TaAccessControlTest {
     }
 
     @Test
-    void taGet_200() throws Exception {
-        when(courseService.listCourses(any(UUID.class))).thenReturn(List.of());
+    void taGet_200_returnsAssignedCourses() throws Exception {
+        UUID courseId = UUID.randomUUID();
+        CourseResponse assignedCourse = new CourseResponse(courseId, "TA Course", "desc", "2025/2026", null);
+        when(courseService.listReadableCourses(any(UserPrincipal.class))).thenReturn(List.of(assignedCourse));
 
         mockMvc.perform(get("/api/teacher/courses")
                 .with(user(principal(UserRole.TA))))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray())
+                .andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize(1)))
+                .andExpect(jsonPath("$[0].id").value(courseId.toString()));
     }
 
     @Test
