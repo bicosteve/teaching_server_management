@@ -164,6 +164,18 @@ class App:
 				failures.append(f"{label}: {detail}")
 				continue
 
+			# SCAN_SUBMISSIONS is a read-only scan: its structured result goes to
+			# the dedicated scan-result endpoint, not the feedback endpoint.
+			if result.get("operation") == "SCAN_SUBMISSIONS":
+				scan_error = self.try_report_scan(client, op_id, result.get("results") or [])
+				if scan_error:
+					failures.append(f"{label}: local ok, scan report failed: {scan_error}")
+					continue
+				ok += 1
+				if op_id is not None:
+					self.state.checked.discard(str(op_id))
+				continue
+
 			# A handler may report partial success via an explicit `success`
 			# flag (e.g. PROVISION_FOLDERS flips to False on hard mkdir/chown
 			# failures while still forwarding the folders it did provision).
@@ -212,6 +224,20 @@ class App:
 				provisioned_logins=provisioned_logins,
 			)
 		except Exception as exc: # noqa: BLE001
+			return str(exc)
+		return None
+
+	def try_report_scan(
+		self,
+		client: TsmClient,
+		operation_id: Any,
+		results: list[dict[str, Any]],
+	) -> str | None:
+		if operation_id is None:
+			return "missing operation id"
+		try:
+			client.report_scan_result(operation_id, results=results)
+		except Exception as exc:  # noqa: BLE001
 			return str(exc)
 		return None
 

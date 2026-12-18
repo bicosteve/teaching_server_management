@@ -84,6 +84,18 @@ class TsmClient:
 			raise TypeError("Expected a server operation response")
 		return result
 
+	def report_scan_result(
+		self,
+		operation_id: str | UUID,
+		*,
+		results: list[dict[str, Any]],
+	) -> None:
+		"""POST a SCAN_SUBMISSIONS scan result (F11). Separate from feedback."""
+		self.post(
+			f"/api/admin/operations/{operation_id}/scan-result",
+			json={"results": results},
+		)
+
 	def get(self, path: str, **kwargs: Any) -> Any:
 		return self.request("GET", path, **kwargs)
 

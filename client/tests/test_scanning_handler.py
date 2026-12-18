@@ -1,0 +1,140 @@
+"""Tests for the SCAN_SUBMISSIONS client handler (F11 Task 4).
+
+The scan is read-only: it lists the F8-provisioned folder tree (no sudo, no
+mkdir/chown/chmod) and reports which assignment/team submission folders are
+present + non-empty, keyed on the stable ids from the server-provided block.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from operations.dispatcher import OperationDispatcher
+from operations.handlers.scanning import SubmissionScanHandler
+
+
+ASSIGNMENT_ID = "11111111-1111-1111-1111-111111111111"
+PROJECT_ID = "22222222-2222-2222-2222-222222222222"
+TEAM_ID = "33333333-3333-3333-3333-333333333333"
+
+
+@pytest.fixture
+def handler() -> SubmissionScanHandler:
+    return SubmissionScanHandler()
+
+
+@pytest.fixture
+def assignment_params() -> dict:
+    return {
+        "scan": {
+            "course_name": "PA1",
+            "academic_year": "2026/2027",
+            "assignments": [
+                {"id": ASSIGNMENT_ID, "name": "Lab 1", "logins": ["ann"]}
+            ],
+            "projects": [],
+        }
+    }
+
+
+@pytest.fixture
+def project_params() -> dict:
+    return {
+        "scan": {
+            "course_name": "PA1",
+            "academic_year": "2026/2027",
+            "assignments": [],
+            "projects": [
+                {
+                    "id": PROJECT_ID,
+                    "name": "Proj A",
+                    "teams": [{"id": TEAM_ID, "team_name": "Alpha Team"}],
+                }
+            ],
+        }
+    }
+
+
+def _entry(mtime: float):
+    return SimpleNamespace(stat=lambda: SimpleNamespace(st_mtime=mtime))
+
+
+def _result_for(result: dict, key: str, value: str) -> dict | None:
+    for row in result["results"]:
+        if row.get(key) == value:
+            return row
+    return None
+
+
+def test_nonempty_folder_is_submitted(handler, assignment_params):
+    with patch("operations.handlers.scanning.os.scandir") as scandir:
+        scandir.return_value.__enter__.return_value = [_entry(1_700_000_000.0)]
+        result = handler.execute(assignment_params, sudo_password="unused")
+
+    row = _result_for(result, "assignment_id", ASSIGNMENT_ID)
+    assert row is not None
+    assert row["submitted"] is True
+    assert row["student_login"] == "ann"
+    assert row["submitted_at"] is not None
+
+
+def test_empty_folder_not_submitted(handler, assignment_params):
+    with patch("operations.handlers.scanning.os.scandir") as scandir:
+        scandir.return_value.__enter__.return_value = []
+        result = handler.execute(assignment_params, sudo_password="unused")
+
+    row = _result_for(result, "assignment_id", ASSIGNMENT_ID)
+    assert row is not None
+    assert row["submitted"] is False
+
+
+def test_absent_folder_not_submitted(handler, assignment_params):
+    with patch("operations.handlers.scanning.os.scandir", side_effect=FileNotFoundError):
+        result = handler.execute(assignment_params, sudo_password="unused")
+
+    row = _result_for(result, "assignment_id", ASSIGNMENT_ID)
+    assert row is not None
+    assert row["submitted"] is False
+
+
+def test_team_result_keys_on_stable_id(handler, project_params):
+    with patch("operations.handlers.scanning.os.scandir") as scandir:
+        scandir.return_value.__enter__.return_value = [_entry(1_700_000_000.0)]
+        result = handler.execute(project_params, sudo_password="unused")
+
+    row = _result_for(result, "team_id", TEAM_ID)
+    assert row is not None
+    assert row["project_id"] == PROJECT_ID
+    assert row["submitted"] is True
+
+
+def test_no_sudo_used(handler, assignment_params):
+    with patch("operations.handlers.scanning.run_sudo") as run_sudo, patch(
+        "operations.handlers.scanning.os.scandir"
+    ) as scandir:
+        scandir.return_value.__enter__.return_value = [_entry(1_700_000_000.0)]
+        handler.execute(assignment_params, sudo_password="unused")
+    run_sudo.assert_not_called()
+
+
+def test_path_validated_rejects_bad_segment(handler):
+    # A login that fails the path grammar must be rejected, not scanned.
+    params = {
+        "scan": {
+            "course_name": "PA1",
+            "academic_year": "2026/2027",
+            "assignments": [{"id": ASSIGNMENT_ID, "name": "Lab 1", "logins": ["../etc"]}],
+            "projects": [],
+        }
+    }
+    with pytest.raises(ValueError):
+        handler.validate(params)
+
+
+def test_dispatcher_registers_scan_submissions():
+    dispatcher = OperationDispatcher()
+    assert "SCAN_SUBMISSIONS" in dispatcher.handlers
+    assert isinstance(dispatcher.handlers["SCAN_SUBMISSIONS"], SubmissionScanHandler)
