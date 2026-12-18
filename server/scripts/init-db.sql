@@ -78,6 +78,14 @@ CREATE TABLE IF NOT EXISTS submissions (
 	CHECK (student_id IS NOT NULL OR team_id IS NOT NULL)
 );
 
+CREATE TABLE IF NOT EXISTS assignments (
+	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+	course_id UUID NOT NULL REFERENCES courses (id),
+	name TEXT NOT NULL,
+	description TEXT,
+	deadline TIMESTAMPTZ NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS server_operations (
 	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 	type TEXT NOT NULL,
@@ -122,6 +130,7 @@ CREATE INDEX IF NOT EXISTS idx_enrollments_course_id ON enrollments (course_id);
 CREATE INDEX IF NOT EXISTS idx_enrollments_student_id ON enrollments (student_id);
 CREATE INDEX IF NOT EXISTS idx_course_assistants_assistant_id ON course_assistants (assistant_id);
 CREATE INDEX IF NOT EXISTS idx_projects_course_id ON projects (course_id);
+CREATE INDEX IF NOT EXISTS idx_assignments_course_id ON assignments (course_id);
 CREATE INDEX IF NOT EXISTS idx_teams_project_id ON teams (project_id);
 CREATE INDEX IF NOT EXISTS idx_team_members_student_id ON team_members (student_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_project_id ON submissions (project_id);
