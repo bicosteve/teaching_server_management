@@ -26,6 +26,8 @@ import cz.fit.tsm.security.UserPrincipal;
 import cz.fit.tsm.service.AssistantScopeService;
 import cz.fit.tsm.service.CourseService;
 import cz.fit.tsm.service.FolderProvisioningService;
+import cz.fit.tsm.service.SubmissionScanService;
+import cz.fit.tsm.service.SubmissionStatusView;
 import jakarta.inject.Named;
 
 @Named
@@ -41,6 +43,8 @@ public class TeacherCourseBean implements Serializable {
 	private final TeacherNavBean nav;
 	private final AssistantScopeService assistantScopeService;
 	private final FolderProvisioningService folderProvisioningService;
+	private final SubmissionScanService submissionScanService;
+	private final SubmissionStatusView submissionStatusView;
 
 	private String editId;
 	private String name;
@@ -51,12 +55,16 @@ public class TeacherCourseBean implements Serializable {
 
 	public TeacherCourseBean(CourseService courseService, HomeBean homeBean, @Lazy TeacherNavBean nav,
 			AssistantScopeService assistantScopeService,
-			FolderProvisioningService folderProvisioningService) {
+			FolderProvisioningService folderProvisioningService,
+			SubmissionScanService submissionScanService,
+			SubmissionStatusView submissionStatusView) {
 		this.courseService = courseService;
 		this.homeBean = homeBean;
 		this.nav = nav;
 		this.assistantScopeService = assistantScopeService;
 		this.folderProvisioningService = folderProvisioningService;
+		this.submissionScanService = submissionScanService;
+		this.submissionStatusView = submissionStatusView;
 		reloadCourses();
 		prepareCreate();
 	}
@@ -183,6 +191,34 @@ public class TeacherCourseBean implements Serializable {
 			Messages.error(ex.getReason() != null ? ex.getReason()
 					: Messages.get("teacher.course.provisionFailed"));
 		}
+	}
+
+	@PreAuthorize("hasRole('TEACHER')")
+	public void scanSubmissions() {
+		UserResponse user = homeBean.getCurrentUser();
+		if (user == null || selectedCourse == null) {
+			Messages.errorKey("teacher.course.forbidden");
+			return;
+		}
+		try {
+			submissionScanService.requestScan(selectedCourse.id(), user.id());
+			Messages.infoKey("teacher.submission.scanRequested");
+		}
+		catch (ResponseStatusException ex) {
+			Messages.error(ex.getReason() != null ? ex.getReason()
+					: Messages.get("teacher.submission.scanFailed"));
+		}
+	}
+
+	/**
+	 * Current submission status for the selected course (live roster × submissions).
+	 * Readable by TA; only the "Scan now" action is TEACHER-gated.
+	 */
+	public SubmissionStatusView.CourseStatus getSubmissionStatus() {
+		if (selectedCourse == null) {
+			return new SubmissionStatusView.CourseStatus(java.util.List.of(), java.util.List.of());
+		}
+		return submissionStatusView.build(selectedCourse.id());
 	}
 
 	public void cancelManage() {

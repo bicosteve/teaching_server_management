@@ -19,6 +19,8 @@ import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.service.AssistantScopeService;
 import cz.fit.tsm.service.CourseService;
 import cz.fit.tsm.service.FolderProvisioningService;
+import cz.fit.tsm.service.SubmissionScanService;
+import cz.fit.tsm.service.SubmissionStatusView;
 import cz.fit.tsm.security.UserPrincipal;
 import jakarta.faces.application.Application;
 import jakarta.faces.context.FacesContext;
@@ -51,12 +53,14 @@ class TeacherCourseBeanTest {
 	private TeacherCourseBean newBean(CourseService courseService, HomeBean homeBean, TeacherNavBean nav,
 			AssistantScopeService ass) {
 		return new TeacherCourseBean(courseService, homeBean, nav, ass,
-				mock(FolderProvisioningService.class));
+				mock(FolderProvisioningService.class), mock(SubmissionScanService.class),
+				mock(SubmissionStatusView.class));
 	}
 
 	private TeacherCourseBean newBean(CourseService courseService, HomeBean homeBean, TeacherNavBean nav,
 			AssistantScopeService ass, FolderProvisioningService folderProvisioningService) {
-		return new TeacherCourseBean(courseService, homeBean, nav, ass, folderProvisioningService);
+		return new TeacherCourseBean(courseService, homeBean, nav, ass, folderProvisioningService,
+				mock(SubmissionScanService.class), mock(SubmissionStatusView.class));
 	}
 
 	// --- isReadOnly() ---

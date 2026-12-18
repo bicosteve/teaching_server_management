@@ -46,6 +46,8 @@ import cz.fit.tsm.service.CourseService;
 import cz.fit.tsm.service.JwtService;
 import cz.fit.tsm.service.AssistantScopeService;
 import cz.fit.tsm.service.FolderProvisioningService;
+import cz.fit.tsm.service.SubmissionScanService;
+import cz.fit.tsm.service.SubmissionStatusView;
 import jakarta.faces.application.Application;
 import jakarta.faces.context.FacesContext;
 
@@ -237,9 +239,19 @@ class BeanGuardConfig {
         return mock(FolderProvisioningService.class);
     }
 
+        @Bean
+        SubmissionScanService submissionScanService() {
+            return mock(SubmissionScanService.class);
+        }
+
+        @Bean
+        SubmissionStatusView submissionStatusView() {
+            return mock(SubmissionStatusView.class);
+        }
+
     @Bean
     TeacherCourseBean teacherCourseBean(CourseService cs, HomeBean hb, TeacherNavBean n, AssistantScopeService ass,
-            FolderProvisioningService fps) {
-        return new TeacherCourseBean(cs, hb, n, ass, fps);
+            FolderProvisioningService fps, SubmissionScanService sss, SubmissionStatusView ssv) {
+        return new TeacherCourseBean(cs, hb, n, ass, fps, sss, ssv);
     }
 }
