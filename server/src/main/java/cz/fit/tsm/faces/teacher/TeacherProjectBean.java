@@ -7,6 +7,7 @@ import java.util.List;
 
 import org.primefaces.event.FileUploadEvent;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.annotation.SessionScope;
 import org.springframework.web.server.ResponseStatusException;
@@ -65,6 +66,7 @@ public class TeacherProjectBean implements Serializable {
 	 * then clears the form. No teams are created — the teacher imports a CSV
 	 * afterwards.
 	 */
+	@PreAuthorize("hasRole('TEACHER')")
 	public void createProject() {
 		UserResponse user = homeBean.getCurrentUser();
 		CourseResponse course = courseBean.getSelectedCourse();
@@ -93,6 +95,7 @@ public class TeacherProjectBean implements Serializable {
 	 * per-row preview for display. Mirrors
 	 * {@link TeacherStudentBean#handleUpload(FileUploadEvent)}.
 	 */
+	@PreAuthorize("hasRole('TEACHER')")
 	public void handleUpload(FileUploadEvent event) {
 		UserResponse user = homeBean.getCurrentUser();
 		if (user == null || selectedProject == null) {

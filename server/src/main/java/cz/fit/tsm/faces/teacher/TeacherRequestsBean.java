@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 
 import org.primefaces.event.SelectEvent;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.annotation.SessionScope;
 import org.springframework.web.server.ResponseStatusException;
@@ -67,6 +68,7 @@ public class TeacherRequestsBean implements Serializable {
 		}
 	}
 
+	@PreAuthorize("hasRole('TEACHER')")
 	public void remove(UUID operationId) {
 		UserResponse user = homeBean.getCurrentUser();
 		if (user == null) {

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.UUID;
 
 import org.springframework.context.annotation.Lazy;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.annotation.SessionScope;
 import org.springframework.web.server.ResponseStatusException;
@@ -107,6 +108,7 @@ public class TeacherCourseBean implements Serializable {
 		}
 	}
 
+	@PreAuthorize("hasRole('TEACHER')")
 	public void saveManagedCourse() {
 		UserResponse user = homeBean.getCurrentUser();
 		if (user == null || selectedCourse == null) {
@@ -128,6 +130,7 @@ public class TeacherCourseBean implements Serializable {
 		}
 	}
 
+	@PreAuthorize("hasRole('TEACHER')")
 	public void removeManagedCourse() {
 		UserResponse user = homeBean.getCurrentUser();
 		if (user == null || selectedCourse == null) {
@@ -179,6 +182,7 @@ public class TeacherCourseBean implements Serializable {
 		}
 	}
 
+	@PreAuthorize("hasRole('TEACHER')")
 	public void saveCourse() {
 		UserResponse user = homeBean.getCurrentUser();
 		if (user == null) {

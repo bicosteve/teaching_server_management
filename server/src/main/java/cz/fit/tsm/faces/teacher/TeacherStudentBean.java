@@ -12,6 +12,7 @@ import java.util.List;
 
 import org.primefaces.event.FileUploadEvent;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.annotation.SessionScope;
 import org.springframework.web.server.ResponseStatusException;
@@ -58,6 +59,7 @@ public class TeacherStudentBean implements Serializable {
 		this.courseBean = courseBean;
 	}
 
+	@PreAuthorize("hasRole('TEACHER')")
 	public void handleUpload(FileUploadEvent event) {
 		UserResponse user = homeBean.getCurrentUser();
 		CourseResponse course = courseBean.getSelectedCourse();

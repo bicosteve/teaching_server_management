@@ -69,6 +69,7 @@ public class SecurityConfig {
 						.requestMatchers("/not-found", "/not-found.xhtml", "/error").permitAll()
 						.requestMatchers("/forbidden", "/forbidden.xhtml").authenticated()
 						.requestMatchers(HttpMethod.GET, "/", "/index", "/index.xhtml").permitAll()
+						.requestMatchers(PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/teacher/**")).hasAnyRole("TEACHER", "TA")
 						.requestMatchers(path("/teacher"), path("/teacher/**")).hasRole("TEACHER")
 						.requestMatchers(path("/admin"), path("/admin/**")).hasRole("ADMIN")
 						.requestMatchers(path("/student"), path("/student/**")).hasRole("STUDENT")
