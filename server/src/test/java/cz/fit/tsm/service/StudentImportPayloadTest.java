@@ -75,7 +75,7 @@ class StudentImportPayloadTest {
 				UUID.randomUUID());
 
 		ServerOperationResponse response = ServerOperationResponse.from(
-				op, "Requester Name", "Approver Name", "Software Engineering", "2024/2025", null);
+				op, "Requester Name", "Approver Name", "Software Engineering", "2024/2025", null, null);
 
 		Object provisioning = response.payload().get("provisioning");
 		assertNotNull(provisioning, "provisioning key must be present for IMPORT_STUDENTS");
@@ -104,4 +104,34 @@ class StudentImportPayloadTest {
 		assertFalse(s2.containsKey("admission_number"));
 		assertFalse(s2.containsKey("email"));
 	}
+
+ @Test
+ void from_deleteStudents_serializesLoginsProvisioningBlock() {
+  // An approved DELETE_STUDENTS op must serialize {"provisioning": {"logins": [...]}}
+  // with no PII keys (admission_number, email, first_name, last_name).
+  Map<String, Object> payload = Map.of("logins", List.of("user1", "user2"));
+  ServerOperation deleteOp = new ServerOperation(
+   ServerOperationType.DELETE_STUDENTS,
+   payload,
+   ServerOperationStatus.APPROVED,
+   UUID.randomUUID());
+
+  ServerOperationResponse response = ServerOperationResponse.from(
+   deleteOp, "Requester", "Approver", "Course", "2024/2025", null,
+   Map.of("logins", List.of("l1", "l2")));
+
+  Object provisioning = response.payload().get("provisioning");
+  assertNotNull(provisioning, "provisioning key must be present for DELETE_STUDENTS");
+  @SuppressWarnings("unchecked")
+  Map<String, Object> prov = (Map<String, Object>) provisioning;
+
+  assertEquals(List.of("l1", "l2"), prov.get("logins"));
+
+  // PII-free: only "logins" key, no admission_number/email/first_name/last_name
+  assertFalse(prov.containsKey("admission_number"), "admission_number must NOT be in provisioning");
+  assertFalse(prov.containsKey("email"), "email must NOT be in provisioning");
+  assertFalse(prov.containsKey("first_name"), "first_name must NOT be in provisioning");
+  assertFalse(prov.containsKey("last_name"), "last_name must NOT be in provisioning");
+  assertEquals(1, prov.size(), "provisioning block must only contain logins");
+ }
 }

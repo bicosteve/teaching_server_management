@@ -45,6 +45,7 @@ public class ServerOperationService {
 	private final StudentImportService studentImportService;
 	private final TeamImportService teamImportService;
 	private final TeamProvisioningView teamProvisioningView;
+	private final StudentDeletionView studentDeletionView;
 
 	public ServerOperationService(ServerOperationRepository serverOperationRepository,
 			ServerOperationCourseRepository serverOperationCourseRepository,
@@ -53,7 +54,8 @@ public class ServerOperationService {
 			UserRepository userRepository,
 			StudentImportService studentImportService,
 			TeamImportService teamImportService,
-			TeamProvisioningView teamProvisioningView) {
+			TeamProvisioningView teamProvisioningView,
+			StudentDeletionView studentDeletionView) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
 		this.serverOperationProjectRepository = serverOperationProjectRepository;
@@ -62,6 +64,7 @@ public class ServerOperationService {
 		this.studentImportService = studentImportService;
 		this.teamImportService = teamImportService;
 		this.teamProvisioningView = teamProvisioningView;
+		this.studentDeletionView = studentDeletionView;
 	}
 
 	@Transactional(readOnly = true)
@@ -246,6 +249,7 @@ public class ServerOperationService {
 		Map<UUID, String> courseNames = loadLinkedCourseNames(operations);
 		Map<UUID, String> courseAcademicYears = loadLinkedCourseAcademicYears(operations);
 		Map<UUID, Map<String, Object>> teamProvisioning = loadTeamProvisioning(operations);
+		Map<UUID, Map<String, Object>> deletionProvisioning = loadDeletionProvisioning(operations);
 		return operations.stream()
 				.map(op -> ServerOperationResponse.from(
 						op,
@@ -253,7 +257,8 @@ public class ServerOperationService {
 						displayName(users.get(op.getApprovedBy())),
 						courseNames.get(op.getId()),
 						courseAcademicYears.get(op.getId()),
-						teamProvisioning.get(op.getId())))
+						teamProvisioning.get(op.getId()),
+						deletionProvisioning.get(op.getId())))
 				.toList();
 	}
 
@@ -368,6 +373,23 @@ public class ServerOperationService {
 				continue;
 			}
 			Map<String, Object> block = teamProvisioningView.build(op.getPayload(), projectId);
+			if (block != null) {
+				result.put(op.getId(), block);
+			}
+		}
+		return result;
+	}
+
+	private Map<UUID, Map<String, Object>> loadDeletionProvisioning(Collection<ServerOperation> operations) {
+		List<ServerOperation> deleteOps = operations.stream()
+			.filter(op -> op.getType() == ServerOperationType.DELETE_STUDENTS)
+			.toList();
+		if (deleteOps.isEmpty()) {
+			return Map.of();
+		}
+		Map<UUID, Map<String, Object>> result = new java.util.LinkedHashMap<>();
+		for (ServerOperation op : deleteOps) {
+			Map<String, Object> block = studentDeletionView.build(op);
 			if (block != null) {
 				result.put(op.getId(), block);
 			}
