@@ -9,6 +9,7 @@ from config import (
     GROUP_LOOKUP_TIMEOUT,
     STUDENT_LOGIN_PATTERN,
     USERADD,
+    USERDEL,
     USERMOD,
 )
 from operations.base import OperationHandler
@@ -116,4 +117,69 @@ class StudentImportHandler(OperationHandler):
             "provisioned_logins": provisioned_logins,
             "failed": failed,
             "message": f"IMPORT_STUDENTS provisioned {ok}/{total} students",
+        }
+
+
+class StudentDeleteHandler(OperationHandler):
+    """Delete OS accounts for students in a DELETE_STUDENTS operation."""
+
+    def validate(self, params: dict[str, Any]) -> None:
+        provisioning = params.get("provisioning")
+        if not isinstance(provisioning, dict):
+            raise ValueError("Missing or invalid provisioning block")
+
+        logins = provisioning.get("logins")
+        if not isinstance(logins, list):
+            raise ValueError("provisioning.logins must be a list")
+
+        for login in logins:
+            if not isinstance(login, str) or not STUDENT_LOGIN_PATTERN.fullmatch(login):
+                raise ValueError(f"Invalid login: {login!r}")
+
+    def execute(
+        self, params: dict[str, Any], *, sudo_password: str
+    ) -> dict:
+        logins: list[str] = params["provisioning"]["logins"]
+        deleted: list[str] = []
+        failed: list[dict[str, str]] = []
+
+        for login in logins:
+            # Re-validate at execute time (belt-and-suspenders).
+            if not STUDENT_LOGIN_PATTERN.fullmatch(login):
+                failed.append({"login": login, "error": "invalid login"})
+                continue
+
+            # Idempotent: if the OS user is already gone, count as success.
+            user_exists = (
+                run_command(
+                    [GETENT, "passwd", login], timeout=GROUP_LOOKUP_TIMEOUT
+                ).returncode
+                == 0
+            )
+            # getent passwd returns 2 for "not found". We treat ANY non-zero as
+            # "already gone" and count it deleted (idempotent). A transient getent
+            # failure could thus skip a present user, but the server re-filters the
+            # live set on each poll, so such a user simply reappears and is retried.
+            if not user_exists:
+                deleted.append(login)
+                continue
+
+            try:
+                run_sudo([USERDEL, "--", login], sudo_password)
+            except SudoAuthenticationError:
+                raise
+            except ShellCommandError as exc:
+                failed.append({"login": login, "error": str(exc)})
+                continue
+
+            deleted.append(login)
+
+        total = len(logins)
+        ok = len(deleted)
+        return {
+            "action": "DELETE_STUDENTS",
+            "operation": "DELETE_STUDENTS",
+            "provisioned_logins": deleted,
+            "failed": failed,
+            "message": f"DELETE_STUDENTS removed {ok}/{total} accounts",
         }

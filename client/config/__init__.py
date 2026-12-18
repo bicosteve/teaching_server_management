@@ -37,6 +37,7 @@ SUDO = "sudo"
 # Absolute paths used for student account provisioning.
 USERADD = "/usr/sbin/useradd"
 USERMOD = "/usr/sbin/usermod"
+USERDEL = "/usr/sbin/userdel"
 
 # Student login validation (Linux username constraints).
 STUDENT_LOGIN_PATTERN = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")

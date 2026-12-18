@@ -6,7 +6,8 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from operations.handlers.students import StudentImportHandler
+from config import USERDEL
+from operations.handlers.students import StudentDeleteHandler, StudentImportHandler
 from operations.shell import ShellCommandError, SudoAuthenticationError
 
 
@@ -148,3 +149,187 @@ def test_sudo_authentication_error_propagates(handler: StudentImportHandler, sin
     ):
         with pytest.raises(SudoAuthenticationError, match="incorrect sudo password"):
             handler.execute(single_student_params, sudo_password="wrong_password")
+
+
+# ── StudentDeleteHandler tests ──────────────────────────────────────────
+
+
+@pytest.fixture
+def delete_handler() -> StudentDeleteHandler:
+    return StudentDeleteHandler()
+
+
+@pytest.fixture
+def delete_params() -> dict:
+    return {
+        "provisioning": {
+            "logins": ["student_a", "student_b"],
+        },
+    }
+
+
+@pytest.fixture
+def single_delete_params() -> dict:
+    return {
+        "provisioning": {
+            "logins": ["student_a"],
+        },
+    }
+
+
+@pytest.fixture
+def empty_delete_params() -> dict:
+    return {
+        "provisioning": {
+            "logins": [],
+        },
+    }
+
+
+# ── (a) Present login → userdel called, added to deleted ──────────────
+
+
+def test_present_login_deleted(delete_handler: StudentDeleteHandler, single_delete_params: dict) -> None:
+    """getent passwd finds user → run_sudo called with [USERDEL, "--", login] (no -r)."""
+    with (
+        patch("operations.handlers.students.run_command", return_value=Mock(returncode=0)) as mock_run_cmd,
+        patch("operations.handlers.students.run_sudo") as mock_run_sudo,
+    ):
+        result = delete_handler.execute(single_delete_params, sudo_password="password123")
+
+        assert result["action"] == "DELETE_STUDENTS"
+        assert result["operation"] == "DELETE_STUDENTS"
+        assert result["provisioned_logins"] == ["student_a"]
+        assert result["failed"] == []
+        assert "removed 1/1" in result["message"]
+        assert mock_run_sudo.call_count == 1
+        command: list[str] = mock_run_sudo.call_args_list[0][0][0]
+        assert command == [USERDEL, "--", "student_a"]
+        assert "-r" not in command
+
+
+# ── (b) Already-gone login → idempotent success, no run_sudo ──────────
+
+
+def test_already_gone_login_is_idempotent(delete_handler: StudentDeleteHandler, single_delete_params: dict) -> None:
+    """getent passwd rc != 0 → login in deleted, run_sudo NOT called."""
+    with (
+        patch("operations.handlers.students.run_command", return_value=Mock(returncode=2)) as mock_run_cmd,
+        patch("operations.handlers.students.run_sudo") as mock_run_sudo,
+    ):
+        result = delete_handler.execute(single_delete_params, sudo_password="password123")
+
+        assert result["provisioned_logins"] == ["student_a"]
+        assert result["failed"] == []
+        assert "removed 1/1" in result["message"]
+        mock_run_sudo.assert_not_called()
+
+
+# ── (c) ShellCommandError on one login → that login failed, others deleted ──
+
+
+def test_partial_delete_one_fails(delete_handler: StudentDeleteHandler, delete_params: dict) -> None:
+    """ShellCommandError on student_b's userdel → a deleted, b failed."""
+
+    def run_sudo_side_effect(command: list[str], password: str) -> None:
+        if "student_b" in command:
+            raise ShellCommandError(command=command, returncode=1, stderr="userdel: failure")
+        return None
+
+    with (
+        patch(
+            "operations.handlers.students.run_command",
+            side_effect=[Mock(returncode=0), Mock(returncode=0)],
+        ),
+        patch("operations.handlers.students.run_sudo", side_effect=run_sudo_side_effect) as mock_run_sudo,
+    ):
+        result = delete_handler.execute(delete_params, sudo_password="password123")
+
+        assert result["provisioned_logins"] == ["student_a"]
+        assert len(result["failed"]) == 1
+        assert result["failed"][0]["login"] == "student_b"
+        assert "error" in result["failed"][0]
+        assert mock_run_sudo.call_count == 2
+
+
+# ── (d) SudoAuthenticationError → re-raises ───────────────────────────
+
+
+def test_delete_sudo_authentication_error_propagates(delete_handler: StudentDeleteHandler, single_delete_params: dict) -> None:
+    """SudoAuthenticationError is NOT caught as a per-login failure."""
+    with (
+        patch("operations.handlers.students.run_command", return_value=Mock(returncode=0)),
+        patch(
+            "operations.handlers.students.run_sudo",
+            side_effect=SudoAuthenticationError("incorrect sudo password"),
+        ),
+    ):
+        with pytest.raises(SudoAuthenticationError, match="incorrect sudo password"):
+            delete_handler.execute(single_delete_params, sudo_password="wrong_password")
+
+
+# ── (e) Invalid login in validate → ValueError ────────────────────────
+
+
+def test_delete_validate_rejects_invalid_login(delete_handler: StudentDeleteHandler) -> None:
+    """Invalid login (e.g. with semicolon or leading dash) raises ValueError."""
+    with pytest.raises(ValueError, match="Invalid login"):
+        delete_handler.validate({"provisioning": {"logins": ["bad;login"]}})
+
+    with pytest.raises(ValueError, match="Invalid login"):
+        delete_handler.validate({"provisioning": {"logins": ["-rf"]}})
+
+
+# ── (f) Empty logins list → valid, returns 0/0 ────────────────────────
+
+
+def test_delete_empty_logins_is_valid(delete_handler: StudentDeleteHandler, empty_delete_params: dict) -> None:
+    """Empty logins list validates OK and execute returns removed 0/0."""
+    # Validate must NOT raise
+    delete_handler.validate(empty_delete_params)
+
+    with (
+        patch("operations.handlers.students.run_command") as mock_run_cmd,
+        patch("operations.handlers.students.run_sudo") as mock_run_sudo,
+    ):
+        result = delete_handler.execute(empty_delete_params, sudo_password="password123")
+
+        assert result["provisioned_logins"] == []
+        assert result["failed"] == []
+        assert "removed 0/0" in result["message"]
+        mock_run_cmd.assert_not_called()
+        mock_run_sudo.assert_not_called()
+
+
+# ── (g) No -r in any run_sudo command ─────────────────────────────────
+
+
+def test_delete_no_r_flag_in_any_command(delete_handler: StudentDeleteHandler, delete_params: dict) -> None:
+    """Assert -r is NOT passed to userdel in any run_sudo call."""
+    with (
+        patch("operations.handlers.students.run_command", side_effect=[Mock(returncode=0), Mock(returncode=0)]),
+        patch("operations.handlers.students.run_sudo") as mock_run_sudo,
+    ):
+        delete_handler.execute(delete_params, sudo_password="password123")
+
+        for call in mock_run_sudo.call_args_list:
+            command: list[str] = call[0][0]
+            assert "-r" not in command, f"-r found in command: {command}"
+
+
+# ── (h) Execute-time re-validation failure ────────────────────────────
+
+
+def test_delete_execute_time_revalidation_failure(delete_handler: StudentDeleteHandler) -> None:
+    """A login that fails STUDENT_LOGIN_PATTERN at execute time → failed, not crashed, no shell calls."""
+    with (
+        patch("operations.handlers.students.run_command") as mock_run_cmd,
+        patch("operations.handlers.students.run_sudo") as mock_run_sudo,
+    ):
+        result = delete_handler.execute(
+            {"provisioning": {"logins": ["UPPER_CASE"]}}, sudo_password="password123"
+        )
+        assert result["failed"] == [{"login": "UPPER_CASE", "error": "invalid login"}]
+        assert result["provisioned_logins"] == []
+        mock_run_cmd.assert_not_called()
+        mock_run_sudo.assert_not_called()
