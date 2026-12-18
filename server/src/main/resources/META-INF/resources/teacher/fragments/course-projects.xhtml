@@ -76,6 +76,74 @@
         </h:form>
     </p:dialog>
 
+    <p:card styleClass="mb-3">
+        <h2 class="text-base font-medium m-0 mb-3">#{msg['teacher.firewall.heading']}</h2>
+        <h:form id="firewallTeamsForm">
+            <p:dataTable id="firewallProjects" value="#{teacherProjectBean.projects}" var="project"
+                    stripedRows="false" styleClass="w-full" tableStyle="width:100%"
+                    emptyMessage="#{msg['teacher.course.projectsEmpty']}">
+                <p:column headerText="#{msg['teacher.project.col.name']}">
+                    <span class="text-sm font-medium block mb-2">#{project.name()}</span>
+                    <p:dataTable value="#{teacherProjectBean.getTeams(project.id())}" var="team"
+                            stripedRows="true" styleClass="w-full"
+                            emptyMessage="#{msg['teacher.firewall.teams']}">
+                        <p:column headerText="#{msg['teacher.firewall.col.team']}">
+                            <span class="text-sm font-normal">#{team.name()}</span>
+                        </p:column>
+                        <p:column headerText="#{msg['teacher.firewall.col.rules']}">
+                            <p:tag value="#{msg['teacher.firewall.status.'.concat(team.ruleStatus())]}"
+                                severity="#{team.ruleStatus() eq 'set' ? 'info' : 'secondary'}"/>
+                        </p:column>
+                        <p:column headerText="#{msg['teacher.firewall.col.writeStatus']}">
+                            <p:tag rendered="#{not empty team.lastWriteStatus()}"
+                                value="#{msg['teacher.firewall.status.'.concat(team.lastWriteStatus())]}"
+                                severity="#{team.lastWriteStatus() eq 'WRITTEN' ? 'success'
+                                    : (team.lastWriteStatus() eq 'FAILED' ? 'danger' : 'warning')}"/>
+                        </p:column>
+                        <p:column style="width:15%">
+                            <p:commandButton value="#{msg['teacher.firewall.edit']}" icon="pi pi-shield"
+                                styleClass="ui-button-sm ui-button-outlined"
+                                process="@this" update=":firewallDialog"
+                                actionListener="#{teacherProjectBean.editFirewallRules(team)}"
+                                oncomplete="PF('firewallDialogWv').show()"
+                                rendered="#{not teacherProjectBean.readOnly}"/>
+                        </p:column>
+                    </p:dataTable>
+                </p:column>
+            </p:dataTable>
+        </h:form>
+    </p:card>
+
+    <p:dialog id="firewallDialog" widgetVar="firewallDialogWv"
+            header="#{msg['teacher.firewall.heading']}" modal="true" resizable="false"
+            draggable="false" closeOnEscape="true" width="600"
+            styleClass="firewall-dialog">
+        <h:form id="firewallForm">
+            <div class="flex flex-column gap-3">
+                <span class="text-sm font-medium"
+                    rendered="#{not empty teacherProjectBean.selectedTeam}">#{teacherProjectBean.selectedTeam.name()}</span>
+                <div class="flex flex-column gap-1">
+                    <label for="firewallIptables" class="text-sm font-normal text-color-secondary">#{msg['teacher.firewall.iptables']}</label>
+                    <p:inputTextarea id="firewallIptables" value="#{teacherProjectBean.firewallIptables}"
+                        rows="8" styleClass="w-full" autoResize="false"/>
+                    <span class="text-xs font-normal text-color-secondary">#{msg['teacher.firewall.iptablesHint']}</span>
+                </div>
+                <div class="flex flex-column gap-1">
+                    <label for="firewallHostsAllow" class="text-sm font-normal text-color-secondary">#{msg['teacher.firewall.hostsAllow']}</label>
+                    <p:inputTextarea id="firewallHostsAllow" value="#{teacherProjectBean.firewallHostsAllow}"
+                        rows="5" styleClass="w-full" autoResize="false"/>
+                    <span class="text-xs font-normal text-color-secondary">#{msg['teacher.firewall.hostsAllowHint']}</span>
+                </div>
+                <p:commandButton value="#{msg['teacher.firewall.save']}" icon="pi pi-save"
+                    styleClass="ui-button-sm"
+                    action="#{teacherProjectBean.saveFirewallRules}"
+                    oncomplete="if (args &amp;&amp; !args.validationFailed) PF('firewallDialogWv').hide()"
+                    update=":appShell:appContent"
+                    rendered="#{not teacherProjectBean.readOnly}"/>
+            </div>
+        </h:form>
+    </p:dialog>
+
     <p:card rendered="#{teacherProjectBean.hasResult}">
         <h2 class="text-base font-medium m-0 mb-3">#{msg['f7.teamImport.submittedForApproval']}</h2>
         <p class="m-0 mb-3 text-sm font-normal text-color-secondary">#{teacherProjectBean.summary}</p>
