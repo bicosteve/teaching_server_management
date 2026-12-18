@@ -21,6 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 import cz.fit.tsm.dto.ImportOutcome;
 import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.StudentImportRowOutcome;
+import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.Project;
 import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationProject;
@@ -59,6 +60,13 @@ import cz.fit.tsm.service.csv.TeamCsvParser;
 public class TeamImportService {
 
 	private static final Logger log = LoggerFactory.getLogger(TeamImportService.class);
+
+	/**
+	 * Root of the canonical on-disk tree (F8 §7.1). Used only to build the
+	 * cosmetic {@code storage_path} display label; the client owns the real
+	 * filesystem layout under the same root.
+	 */
+	private static final String FILES_ROOT = "/srv/teaching-server-management";
 
 	private final ProjectRepository projectRepository;
 	private final CourseRepository courseRepository;
@@ -141,6 +149,10 @@ public class TeamImportService {
 			Collection<String> provisionedLogins) {
 		Project project = projectRepository.findById(projectId)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project not found"));
+		// Course supplies the year/course slug segments of the cosmetic
+		// storage_path label (F8). Tolerate a missing course row (null) so a
+		// legacy project without a resolvable course still imports.
+		Course course = courseRepository.findById(project.getCourseId()).orElse(null);
 
 		// Full-replace re-import: drop existing app-side memberships for the
 		// project, then rebuild from the client-confirmed rows below.
@@ -178,7 +190,7 @@ public class TeamImportService {
 			}
 			Team team = teamRepository.findByProjectIdAndName(projectId, row.teamName())
 					.orElseGet(() -> teamRepository.save(
-							new Team(projectId, row.teamName(), storagePath(project, row.teamName()))));
+							new Team(projectId, row.teamName(), storagePath(course, project, row.teamName()))));
 			if (!teamMembershipRepository.existsByProjectIdAndStudentId(projectId, user.getId())) {
 				teamMembershipRepository.save(new TeamMembership(team.getId(), user.getId(), projectId));
 			}
@@ -193,12 +205,23 @@ public class TeamImportService {
 	}
 
 	/**
-	 * Derived NOT-NULL placeholder for a team's {@code storage_path} column. This
-	 * is only a path LABEL for the DB row — no directory is created here. The
-	 * slug is a small deterministic server-side label, not the Linux group name.
+	 * Cosmetic NOT-NULL {@code storage_path} label for a team's DB row (F8). This
+	 * is a DISPLAY MIRROR only — no directory is created here and the value is
+	 * never compared against disk (the client's {@code slugify} is the sole
+	 * on-disk path authority). It mirrors the canonical on-disk SHAPE:
+	 * {@code <FILES_ROOT>/<year-slug>/<course-slug>/projects/<project-slug>/<team-slug>}.
+	 *
+	 * <p>A missing (null) course degrades gracefully to empty year/course slug
+	 * segments so a legacy project still yields a valid, if coarser, label.
 	 */
-	private static String storagePath(Project project, String teamName) {
-		return "/srv/courses/" + project.getCourseId() + "/" + project.getId() + "/" + slug(teamName);
+	private static String storagePath(Course course, Project project, String teamName) {
+		String yearSlug = course != null ? slug(course.getAcademicYear()) : "";
+		String courseSlug = course != null ? slug(course.getName()) : "";
+		return FILES_ROOT
+				+ "/" + yearSlug
+				+ "/" + courseSlug
+				+ "/projects/" + slug(project.getName())
+				+ "/" + slug(teamName);
 	}
 
 	private static String slug(String value) {
