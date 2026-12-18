@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -17,14 +18,20 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import cz.fit.tsm.dto.ImportOutcome;
 import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.StudentImportRowOutcome;
+import cz.fit.tsm.model.ServerOperation;
+import cz.fit.tsm.model.ServerOperationStatus;
+import cz.fit.tsm.model.ServerOperationType;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
@@ -33,89 +40,141 @@ import cz.fit.tsm.security.JwtAuthenticationFilter;
 import cz.fit.tsm.security.SecurityConfig;
 import cz.fit.tsm.security.UserPrincipal;
 import cz.fit.tsm.service.JwtService;
+import cz.fit.tsm.service.StudentAccountDeletionService;
 import cz.fit.tsm.service.StudentImportService;
 
 /**
- * Verifies the REST parallel surface for student CSV import. The endpoint
- * enqueues an approval request and returns the import <em>preview</em> (counts +
- * per-row outcomes) and never any credential — those are a browser/session
- * concern only, delivered as set-password links after approval.
- */
+* Verifies the REST parallel surface for student CSV import. The endpoint
+* enqueues an approval request and returns the import <em>preview</em> (counts +
+* per-row outcomes) and never any credential — those are a browser/session
+* concern only, delivered as set-password links after approval.
+*/
 @WebMvcTest(TeacherStudentController.class)
 // Import the real security rules so authorization (/api/teacher/** -> TEACHER)
 // and CSRF-disabled api chain are exercised, not Spring Boot's default chain.
 @Import({ SecurityConfig.class, JwtAuthenticationFilter.class })
 @TestPropertySource(properties = {
-		"spring.profiles.active=test",
-		"spring.datasource.url=jdbc:postgresql://localhost:5432/test",
-		"spring.datasource.username=test",
-		"spring.datasource.password=test",
-		"app.jwt.secret=test-secret-at-least-32-characters-long-xx",
-		"app.jwt.expiration-ms=3600000",
-		"app.jwt.refresh-expiration-ms=86400000",
-		"logging.level.cz.fit.tsm=INFO" })
+"spring.profiles.active=test",
+"spring.datasource.url=jdbc:postgresql://localhost:5432/test",
+"spring.datasource.username=test",
+"spring.datasource.password=test",
+"app.jwt.secret=test-secret-at-least-32-characters-long-xx",
+"app.jwt.expiration-ms=3600000",
+"app.jwt.refresh-expiration-ms=86400000",
+"logging.level.cz.fit.tsm=INFO" })
 class TeacherStudentControllerTest {
 
-	@Autowired
-	private MockMvc mockMvc;
+@Autowired
+private MockMvc mockMvc;
 
-	@MockitoBean
-	private StudentImportService studentImportService;
+private final ObjectMapper objectMapper = new ObjectMapper();
 
-	// Required so the application SecurityConfig's api JWT filter can be
-	// constructed in the slice context; auth is supplied via @WithMockUser.
-	@MockitoBean
-	private JwtService jwtService;
+@MockitoBean
+private StudentImportService studentImportService;
 
-	@MockitoBean
-	private CustomUserDetailsService customUserDetailsService;
+@MockitoBean
+private StudentAccountDeletionService studentAccountDeletionService;
 
-	@Test
-	void importReturnsResultForOwner() throws Exception {
-		UUID courseId = UUID.randomUUID();
-		StudentImportResultResponse response = StudentImportResultResponse.from(List.of(
-				new StudentImportRowOutcome(1, ImportOutcome.PENDING, "f1.import.row.pending", "aanderson"),
-				new StudentImportRowOutcome(2, ImportOutcome.ERROR, "f1.import.row.invalidEmail", null)));
-		when(studentImportService.requestImport(eq(courseId), any(), any(InputStream.class)))
-				.thenReturn(response);
+// Required so the application SecurityConfig's api JWT filter can be
+// constructed in the slice context; auth is supplied via @WithMockUser.
+@MockitoBean
+private JwtService jwtService;
 
-		MockMultipartFile file = new MockMultipartFile("file", "students.csv", "text/csv",
-				("first_name,last_name,admission_number,school_email,since_when\n"
-						+ "Alice,Anderson,A100,alice@example.com,2024\n")
-						.getBytes(StandardCharsets.UTF_8));
+@MockitoBean
+private CustomUserDetailsService customUserDetailsService;
 
-		// A real UserPrincipal so @AuthenticationPrincipal binds (role from the
-		// user). The imported SecurityConfig api chain disables CSRF (as in
-		// production, verified live), so no CSRF token is required.
-		mockMvc.perform(multipart("/api/teacher/courses/{courseId}/students/import", courseId).file(file)
-				.with(user(principal(UserRole.TEACHER))))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.pending").value(1))
-				.andExpect(jsonPath("$.errors").value(1))
-				.andExpect(jsonPath("$.rows[0].login").value("aanderson"))
-				// credentials must never appear in the REST response
-				.andExpect(jsonPath("$.credentials").doesNotExist())
-				.andExpect(jsonPath("$.rows[0].password").doesNotExist());
-	}
+@Test
+void importReturnsResultForOwner() throws Exception {
+UUID courseId = UUID.randomUUID();
+StudentImportResultResponse response = StudentImportResultResponse.from(List.of(
+		new StudentImportRowOutcome(1, ImportOutcome.PENDING, "f1.import.row.pending", "aanderson"),
+		new StudentImportRowOutcome(2, ImportOutcome.ERROR, "f1.import.row.invalidEmail", null)));
+when(studentImportService.requestImport(eq(courseId), any(), any(InputStream.class)))
+		.thenReturn(response);
 
-	@Test
-	void importRequiresTeacherRole() throws Exception {
-		UUID courseId = UUID.randomUUID();
-		MockMultipartFile file = new MockMultipartFile("file", "students.csv", "text/csv",
-				"first_name,last_name,admission_number,school_email,since_when\n"
-						.getBytes(StandardCharsets.UTF_8));
+MockMultipartFile file = new MockMultipartFile("file", "students.csv", "text/csv",
+		("first_name,last_name,admission_number,school_email,since_when\n"
+		+ "Alice,Anderson,A100,alice@example.com,2024\n")
+		.getBytes(StandardCharsets.UTF_8));
 
-		// A STUDENT principal: the 403 comes from the /api/teacher/** ->
-		// hasRole("TEACHER") authorization rule.
-		mockMvc.perform(multipart("/api/teacher/courses/{courseId}/students/import", courseId).file(file)
-				.with(user(principal(UserRole.STUDENT))))
-				.andExpect(status().isForbidden());
-	}
+// A real UserPrincipal so @AuthenticationPrincipal binds (role from the
+// user). The imported SecurityConfig api chain disables CSRF (as in
+// production, verified live), so no CSRF token is required.
+mockMvc.perform(multipart("/api/teacher/courses/{courseId}/students/import", courseId).file(file)
+		.with(user(principal(UserRole.TEACHER))))
+		.andExpect(status().isOk())
+		.andExpect(jsonPath("$.pending").value(1))
+		.andExpect(jsonPath("$.errors").value(1))
+		.andExpect(jsonPath("$.rows[0].login").value("aanderson"))
+		// credentials must never appear in the REST response
+		.andExpect(jsonPath("$.credentials").doesNotExist())
+		.andExpect(jsonPath("$.rows[0].password").doesNotExist());
+}
 
-	/** Builds a real {@link UserPrincipal} with the given role for the request. */
-	private static UserPrincipal principal(UserRole role) {
-		User user = new User("Test", "User", "test.user@example.com", "{noop}x", role, "testuser",
-				UserStatus.ACTIVE);
-		return new UserPrincipal(user);
-	}
+@Test
+void importRequiresTeacherRole() throws Exception {
+UUID courseId = UUID.randomUUID();
+MockMultipartFile file = new MockMultipartFile("file", "students.csv", "text/csv",
+		"first_name,last_name,admission_number,school_email,since_when\n"
+		.getBytes(StandardCharsets.UTF_8));
+
+// A STUDENT principal: the 403 comes from the /api/teacher/** ->
+// hasRole("TEACHER") authorization rule.
+mockMvc.perform(multipart("/api/teacher/courses/{courseId}/students/import", courseId).file(file)
+		.with(user(principal(UserRole.STUDENT))))
+		.andExpect(status().isForbidden());
+}
+
+@Test
+void delete_returnsAcceptedForOwner() throws Exception {
+UUID courseId = UUID.randomUUID();
+UUID opId = UUID.randomUUID();
+ServerOperation op = new ServerOperation(
+		ServerOperationType.DELETE_STUDENTS,
+		java.util.Map.of("logins", List.of("a", "b")),
+		ServerOperationStatus.PENDING, UUID.randomUUID());
+setOpId(op, opId);
+when(studentAccountDeletionService.requestDeletion(eq(courseId), any(), eq(List.of("a", "b"))))
+		.thenReturn(op);
+
+mockMvc.perform(post("/api/teacher/courses/{courseId}/students/delete", courseId)
+		.contentType(MediaType.APPLICATION_JSON)
+		.content(objectMapper.writeValueAsString(new cz.fit.tsm.dto.DeleteStudentsRequest(List.of("a", "b"))))
+		.with(user(principal(UserRole.TEACHER))))
+		.andExpect(status().isOk())
+		.andExpect(jsonPath("$.operationId").value(opId.toString()))
+		.andExpect(jsonPath("$.status").value("PENDING"))
+		.andExpect(jsonPath("$.targetCount").value(2));
+}
+
+@Test
+void delete_requiresTeacherRole() throws Exception {
+UUID courseId = UUID.randomUUID();
+
+// A STUDENT principal: the 403 comes from the /api/teacher/** ->
+// hasRole("TEACHER") authorization rule.
+mockMvc.perform(post("/api/teacher/courses/{courseId}/students/delete", courseId)
+		.contentType(MediaType.APPLICATION_JSON)
+		.content(objectMapper.writeValueAsString(new cz.fit.tsm.dto.DeleteStudentsRequest(List.of("a"))))
+		.with(user(principal(UserRole.STUDENT))))
+		.andExpect(status().isForbidden());
+}
+
+/** Builds a real {@link UserPrincipal} with the given role for the request. */
+private static UserPrincipal principal(UserRole role) {
+User user = new User("Test", "User", "test.user@example.com", "{noop}x", role, "testuser",
+		UserStatus.ACTIVE);
+return new UserPrincipal(user);
+}
+
+private static void setOpId(ServerOperation op, UUID id) {
+try {
+	java.lang.reflect.Field f = op.getClass().getDeclaredField("id");
+	f.setAccessible(true);
+	f.set(op, id);
+}
+catch (ReflectiveOperationException e) {
+	throw new RuntimeException(e);
+}
+}
 }

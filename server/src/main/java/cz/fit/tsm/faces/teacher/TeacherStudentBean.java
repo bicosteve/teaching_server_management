@@ -19,15 +19,19 @@ import org.springframework.web.server.ResponseStatusException;
 
 import cz.fit.tsm.dto.CourseResponse;
 import cz.fit.tsm.dto.IssuedCredential;
+import cz.fit.tsm.dto.StudentImportDiff;
 import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.faces.common.Messages;
 import cz.fit.tsm.model.UserRole;
+import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.service.EnrollmentQueryService;
+import cz.fit.tsm.service.StudentAccountDeletionService;
 import cz.fit.tsm.service.StudentImportService;
 import cz.fit.tsm.service.csv.CsvFormatException;
 import jakarta.inject.Named;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 /**
  * Backs the teacher's "Manage Students" view: accepts a CSV upload, which
@@ -48,16 +52,19 @@ public class TeacherStudentBean implements Serializable {
 	private final EnrollmentQueryService enrollmentQueryService;
 	private final HomeBean homeBean;
 	private final TeacherCourseBean courseBean;
+	private final StudentAccountDeletionService studentAccountDeletionService;
 
 	private StudentImportResultResponse result;
 
 	public TeacherStudentBean(StudentImportService studentImportService,
 			EnrollmentQueryService enrollmentQueryService, HomeBean homeBean,
-			@Lazy TeacherCourseBean courseBean) {
+			@Lazy TeacherCourseBean courseBean,
+			StudentAccountDeletionService studentAccountDeletionService) {
 		this.studentImportService = studentImportService;
 		this.enrollmentQueryService = enrollmentQueryService;
 		this.homeBean = homeBean;
 		this.courseBean = courseBean;
+		this.studentAccountDeletionService = studentAccountDeletionService;
 	}
 
 	@PreAuthorize("hasRole('TEACHER')")
@@ -193,5 +200,54 @@ public class TeacherStudentBean implements Serializable {
 			return "\"" + value.replace("\"", "\"\"") + "\"";
 		}
 		return value;
+	}
+
+	/**
+	 * The import diff from the most recent CSV upload preview, or null if
+	 * no upload has been made in this session.
+	 */
+	public StudentImportDiff getImportDiff() {
+		return result != null ? result.diff() : null;
+	}
+	
+	/**
+	 * The enrolled students who are currently marked for removal (derived from
+	 * the live roster - no separate query).
+	 */
+	public List<UserResponse> getMarkedStudents() {
+		return getEnrolledStudents().stream()
+			.filter(s -> s.status() == UserStatus.MARKED_FOR_REMOVAL)
+			.toList();
+	}
+	
+	/**
+	 * Whether any enrolled students are currently marked for removal.
+	 */
+	public boolean isHasMarkedStudents() {
+		return !getMarkedStudents().isEmpty();
+	}
+	
+	/**
+	 * Confirms deletion of all currently marked students by delegating to
+	 * the StudentAccountDeletionService. Requires the teacher to have
+	 * selected a course.
+	 */
+	@PreAuthorize("hasRole('TEACHER')")
+	public void confirmDeletion() {
+		UserResponse user = homeBean.getCurrentUser();
+		CourseResponse course = courseBean.getSelectedCourse();
+		if (user == null || course == null) {
+			Messages.errorKey("f5.delete.noCourse");
+			return;
+		}
+		List<String> markedLogins = getMarkedStudents().stream()
+			.map(UserResponse::username)
+			.toList();
+		try {
+			studentAccountDeletionService.requestDeletion(course.id(), user.id(), markedLogins);
+			Messages.info(Messages.get("f5.delete.requested"));
+		} catch (ResponseStatusException ex) {
+			Messages.error(ex.getReason() != null ? ex.getReason() : Messages.get("f5.delete.requested"));
+		}
 	}
 }

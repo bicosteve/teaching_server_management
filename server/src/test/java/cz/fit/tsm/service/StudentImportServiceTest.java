@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -36,6 +37,8 @@ import cz.fit.tsm.repository.EnrollmentRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.UserRepository;
+import cz.fit.tsm.dto.StudentImportDiff;
+import cz.fit.tsm.service.StudentImportDiffService;
 import cz.fit.tsm.service.csv.StudentCsvParser;
 
 /**
@@ -55,6 +58,8 @@ class StudentImportServiceTest {
 	private ServerOperationCourseRepository operationCourseRepository;
 	private PasswordEncoder passwordEncoder;
 	private PasswordResetTokenService tokenService;
+	private StudentImportDiffService diffService;
+	private UserRepository userRepositoryForImport;
 	private StudentImportService service;
 
 	@BeforeEach
@@ -66,15 +71,18 @@ class StudentImportServiceTest {
 		operationCourseRepository = Mockito.mock(ServerOperationCourseRepository.class);
 		passwordEncoder = new BCryptPasswordEncoder();
 		tokenService = Mockito.mock(PasswordResetTokenService.class);
+		diffService = Mockito.mock(StudentImportDiffService.class);
+		userRepositoryForImport = Mockito.mock(UserRepository.class);
 
 		when(courseRepository.findByIdAndTeacherId(COURSE_ID, TEACHER_ID))
 				.thenReturn(Optional.of(new Course(TEACHER_ID, "OS", null, "2026", null)));
 		when(operationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(diffService.diff(any(), any())).thenReturn(new StudentImportDiff(List.of(), List.of(), List.of(), List.of()));
 
 		StudentRowImporter rowImporter = new StudentRowImporter(
 				userRepository, enrollmentRepository, passwordEncoder, tokenService);
 		service = new StudentImportService(rowImporter, courseRepository, new StudentCsvParser(),
-				operationRepository, operationCourseRepository);
+				operationRepository, operationCourseRepository, diffService, userRepositoryForImport);
 	}
 
 	private static InputStream csv(String content) {
@@ -133,6 +141,27 @@ class StudentImportServiceTest {
 
 		ResponseStatusException ex = assertThrows404(() -> service.requestImport(COURSE_ID, TEACHER_ID, csv(file)));
 		assertEquals(404, ex.getStatusCode().value());
+	}
+
+	@Test
+	void requestImport_previewIncludesDiff() {
+		StudentImportDiff knownDiff = new StudentImportDiff(
+			List.of("addedLogin"),
+			List.of("removedLogin"),
+			List.of("changedLogin"),
+			List.of("unchangedLogin"));
+		when(diffService.diff(any(), any())).thenReturn(knownDiff);
+
+		String file = """
+		first_name,last_name,admission_number,school_email,since_when
+		Sam,Student,A100,sam@example.com,2024
+		""";
+
+		StudentImportResultResponse preview = service.requestImport(COURSE_ID, TEACHER_ID, csv(file));
+
+		assertEquals(knownDiff, preview.diff());
+		assertEquals(List.of("addedLogin"), preview.diff().added());
+		assertEquals(List.of("removedLogin"), preview.diff().removed());
 	}
 
 	private static ResponseStatusException assertThrows404(Runnable runnable) {

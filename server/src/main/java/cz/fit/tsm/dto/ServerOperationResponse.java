@@ -41,7 +41,7 @@ public record ServerOperationResponse(
 
 	public static ServerOperationResponse from(ServerOperation operation, String requestedByName,
 			String approvedByName, String linkedCourseName, String linkedCourseAcademicYear,
-			Map<String, Object> teamProvisioning) {
+			Map<String, Object> teamProvisioning, Map<String, Object> deletionProvisioning) {
 		Map<String, Object> payload = new LinkedHashMap<>(operation.getPayload());
 		if (operation.getType() == ServerOperationType.IMPORT_STUDENTS) {
 			Map<String, Object> provisioning = new LinkedHashMap<>();
@@ -52,6 +52,9 @@ public record ServerOperationResponse(
 		}
 		else if (operation.getType() == ServerOperationType.IMPORT_TEAMS && teamProvisioning != null) {
 			payload.put("provisioning", teamProvisioning);
+		}
+		else if (operation.getType() == ServerOperationType.DELETE_STUDENTS && deletionProvisioning != null) {
+			payload.put("provisioning", deletionProvisioning);
 		}
 		String target = blankToNull(stringValue(payload.get("previous_name")));
 		if (target == null) {

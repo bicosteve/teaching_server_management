@@ -72,6 +72,42 @@
         </p:dataTable>
     </p:card>
 
+	<p:card rendered="#{teacherStudentBean.importDiff ne null}" styleClass="mt-3">
+		<h2 class="text-base font-medium m-0 mb-3">#{msg['f5.diff.heading']}</h2>
+		<div class="flex flex-wrap gap-3 mb-2">
+			<span class="text-sm font-normal">#{msg['f5.diff.added'].replace('{0}', teacherStudentBean.importDiff.addedCount())}</span>
+			<span class="text-sm font-normal">#{msg['f5.diff.removed'].replace('{0}', teacherStudentBean.importDiff.removedCount())}</span>
+			<span class="text-sm font-normal">#{msg['f5.diff.changed'].replace('{0}', teacherStudentBean.importDiff.changedCount())}</span>
+			<span class="text-sm font-normal">#{msg['f5.diff.unchanged'].replace('{0}', teacherStudentBean.importDiff.unchangedCount())}</span>
+		</div>
+	</p:card>
+
+	<p:card rendered="#{teacherStudentBean.hasMarkedStudents}" styleClass="mt-3">
+		<h2 class="text-base font-medium m-0 mb-3">#{msg['f5.marked.heading']}</h2>
+		<p:dataTable value="#{teacherStudentBean.markedStudents}" var="student"
+			stripedRows="true" styleClass="w-full mb-3" tableStyle="width:100%; table-layout:fixed">
+			<p:column headerText="#{msg['f5.marked.col.login']}" style="width:30%">
+				<span class="text-sm font-normal">#{student.username()}</span>
+			</p:column>
+			<p:column headerText="#{msg['f5.marked.col.name']}" style="width:70%">
+				<span class="text-sm font-normal">#{student.firstName()} #{student.lastName()}</span>
+			</p:column>
+		</p:dataTable>
+		<p:commandButton value="#{msg['f5.delete.confirm']}" icon="pi pi-trash"
+			styleClass="ui-button-danger ui-button-sm"
+			action="#{teacherStudentBean.confirmDeletion}" update="@this :appShell:appContent"
+			rendered="#{not teacherStudentBean.readOnly}">
+			<p:confirm header="#{msg['f5.delete.confirm']}" message="#{msg['f5.delete.confirmText']}" icon="pi pi-exclamation-triangle"/>
+		</p:commandButton>
+	</p:card>
+
+	<p:confirmDialog global="true" showEffect="fade" hideEffect="fade" responsive="true">
+		<p:commandButton value="#{msg['f5.delete.confirm']}" type="button"
+			styleClass="ui-confirmdialog-yes ui-button-danger" icon="pi pi-check"/>
+		<p:commandButton value="#{msg['f5.delete.cancel']}" type="button"
+			styleClass="ui-confirmdialog-no ui-button-outlined" icon="pi pi-times"/>
+	</p:confirmDialog>
+
 	<p:card styleClass="mt-3">
 		<h2 class="text-base font-medium m-0 mb-3">#{msg['f1.roster.heading']}</h2>
 		<p:dataTable id="enrolledStudents" value="#{teacherStudentBean.enrolledStudents}" var="student"

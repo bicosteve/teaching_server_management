@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -35,6 +36,8 @@ import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.UserRepository;
 import cz.fit.tsm.service.csv.ParsedStudentCsv;
 import cz.fit.tsm.service.csv.ParsedStudentRow;
+import cz.fit.tsm.dto.StudentImportDiff;
+import cz.fit.tsm.service.StudentImportDiffService;
 import cz.fit.tsm.service.csv.StudentCsvParser;
 
 /**
@@ -51,6 +54,8 @@ class StudentImportApprovalTest {
 	private ServerOperationCourseRepository operationCourseRepository;
 	private PasswordEncoder passwordEncoder;
 	private PasswordResetTokenService tokenService;
+	private StudentImportDiffService diffService;
+	private UserRepository userRepositoryForApproval;
 	private StudentImportService service;
 
 	@BeforeEach
@@ -60,6 +65,8 @@ class StudentImportApprovalTest {
 		operationCourseRepository = Mockito.mock(ServerOperationCourseRepository.class);
 		passwordEncoder = new BCryptPasswordEncoder();
 		tokenService = Mockito.mock(PasswordResetTokenService.class);
+		diffService = Mockito.mock(StudentImportDiffService.class);
+		userRepositoryForApproval = Mockito.mock(UserRepository.class);
 
 		when(userRepository.findByAdmissionNumber(anyString())).thenReturn(Optional.empty());
 		when(userRepository.findByEmail(anyString())).thenReturn(Optional.empty());
@@ -71,11 +78,13 @@ class StudentImportApprovalTest {
 				java.time.Instant.now().plusSeconds(3600)));
 		when(tokenService.setPasswordUrl(anyString()))
 			.thenAnswer(inv -> "http://localhost:8080/set-password?token=" + inv.getArgument(0));
+ when(diffService.diff(any(), any())).thenReturn(new StudentImportDiff(List.of(), List.of(), List.of(), List.of()));
 
 		StudentRowImporter rowImporter = new StudentRowImporter(
 			userRepository, enrollmentRepository, passwordEncoder, tokenService);
 		service = new StudentImportService(rowImporter, Mockito.mock(CourseRepository.class),
-			new StudentCsvParser(), Mockito.mock(ServerOperationRepository.class), operationCourseRepository);
+			new StudentCsvParser(), Mockito.mock(ServerOperationRepository.class), operationCourseRepository,
+			diffService, userRepositoryForApproval);
 	}
 
 	private ServerOperation pendingImportOp(ParsedStudentCsv parsed) {
@@ -172,6 +181,8 @@ class StudentImportApprovalTest {
 		StudentImportService importService = Mockito.mock(StudentImportService.class);
 		TeamImportService teamImportService = Mockito.mock(TeamImportService.class);
 		TeamProvisioningView teamProvisioningView = Mockito.mock(TeamProvisioningView.class);
+	StudentDeletionView studentDeletionView = Mockito.mock(StudentDeletionView.class);
+		EnrollmentRepository enrollmentRepo = Mockito.mock(EnrollmentRepository.class);
 
 		UUID opId = UUID.randomUUID();
 		UUID adminId = UUID.randomUUID();
@@ -185,7 +196,7 @@ class StudentImportApprovalTest {
 
 		ServerOperationService svc = new ServerOperationService(
 				opRepo, opCourseRepo, opProjectRepo, courseRepo, userRepo, importService, teamImportService,
-				teamProvisioningView);
+				teamProvisioningView, studentDeletionView, enrollmentRepo);
 
 		svc.approve(opId, adminId);
 
@@ -227,6 +238,66 @@ class StudentImportApprovalTest {
 		assertEquals("bo", boRow.login());
 	}
 
+	@Test
+	void executeApproved_marksRemovedStudentsForRemoval() {
+		// A student with admission A999 is in the roster but NOT in the CSV → removed
+		User removedStudent = existing("A999", "removed@x.com", "removedLogin");
+		when(userRepositoryForApproval.findByUsername("removedLogin"))
+			.thenReturn(Optional.of(removedStudent));
+
+		// Stub the diff to return this login as removed
+		StudentImportDiff diffWithRemoved = new StudentImportDiff(
+			List.of(),
+			List.of("removedLogin"),
+			List.of(),
+			List.of());
+		when(diffService.diff(any(), any())).thenReturn(diffWithRemoved);
+
+		// CSV has only one student (A100), so A999 is removed
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+			new ParsedStudentRow(1, "Ann", "Lee", "A100", "ann@x.com", "ann", "2024")), List.of());
+
+		service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+
+		// Verify the removed student was saved with MARKED_FOR_REMOVAL status
+		verify(userRepositoryForApproval).save(argThat(u -> u.getStatus() == UserStatus.MARKED_FOR_REMOVAL));
+		assertEquals(UserStatus.MARKED_FOR_REMOVAL, removedStudent.getStatus());
+
+		// Invariant (spec §6.1 / Q3): removed students are MARKED only — never deleted, never unenrolled.
+		verify(userRepositoryForApproval, never()).delete(any());
+		verify(userRepositoryForApproval, never()).deleteById(any());
+		verify(enrollmentRepository, never()).delete(any());
+		verify(enrollmentRepository, never()).deleteById(any());
+	}
+
+	@Test
+	void executeApproved_reappearingMarkedStudent_isReactivated() {
+		// A student who was MARKED_FOR_REMOVAL reappears in the new CSV (added) → restored to ACTIVE
+		User backStudent = existing("A888", "back@x.com", "backLogin");
+		setId(backStudent, UUID.randomUUID());
+		backStudent.markForRemoval();
+		when(userRepositoryForApproval.findByUsername("backLogin"))
+				.thenReturn(Optional.of(backStudent));
+
+		// Stub the diff to return this login as added (student reappears in CSV)
+		StudentImportDiff diffWithAdded = new StudentImportDiff(
+				List.of("backLogin"),
+				List.of(),
+				List.of(),
+				List.of());
+		when(diffService.diff(any(), any())).thenReturn(diffWithAdded);
+
+		// CSV has the reappearing student
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+				new ParsedStudentRow(1, "Back", "Student", "A888", "back@x.com", "backLogin", "2024")), List.of());
+
+		service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+
+		// Verify the reappearing student was saved with ACTIVE status
+		verify(userRepositoryForApproval).save(argThat(u -> u.getStatus() == UserStatus.ACTIVE));
+		assertEquals(UserStatus.ACTIVE, backStudent.getStatus());
+	}
+
 	private static void setIdViaReflection(Object target, UUID id) {
 		try {
 			java.lang.reflect.Field f = target.getClass().getDeclaredField("id");
@@ -235,5 +306,78 @@ class StudentImportApprovalTest {
 		} catch (ReflectiveOperationException e) {
 			throw new RuntimeException(e);
 		}
+	}
+
+	/**
+	 * An ACTIVE student who appears in the {@code unchanged} bucket should NOT be
+	 * saved by the un-mark loop (the guard {@code status == MARKED_FOR_REMOVAL}
+	 * skips them). This test proves the no-op guard works.
+	 */
+	@Test
+	void executeApproved_reappearingActiveStudent_notReSaved() {
+		User activeStudent = existing("A777", "active@x.com", "activeLogin");
+		setId(activeStudent, UUID.randomUUID());
+		// Status is already ACTIVE from existing(...)
+		when(userRepositoryForApproval.findByUsername("activeLogin"))
+			.thenReturn(Optional.of(activeStudent));
+
+		// Student appears in unchanged — not in added/removed
+		StudentImportDiff diffWithUnchanged = new StudentImportDiff(
+			List.of(),
+			List.of(),
+			List.of(),
+			List.of("activeLogin"));
+		when(diffService.diff(any(), any())).thenReturn(diffWithUnchanged);
+
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+			new ParsedStudentRow(1, "Active", "Student", "A777", "active@x.com", "activeLogin", "2024")), List.of());
+
+		service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+
+		// The un-mark loop should NOT save an already-ACTIVE student
+		verify(userRepositoryForApproval, never()).save(argThat(u -> "activeLogin".equals(u.getUsername())));
+	}
+
+	/**
+	 * In a single approved import: student X is in the {@code removed} bucket
+	 * (ACTIVE → should be MARKED_FOR_REMOVAL) AND student Y starts as
+	 * MARKED_FOR_REMOVAL and is in the {@code added} bucket (→ should be
+	 * un-marked to ACTIVE). Both paths coexist correctly.
+	 */
+	@Test
+	void executeApproved_marksRemovedAndUnmarksReappearing_sameImport() {
+		// X: currently ACTIVE, will be marked for removal
+		User studentX = existing("A666", "x@x.com", "studentX");
+		setId(studentX, UUID.randomUUID());
+		when(userRepositoryForApproval.findByUsername("studentX"))
+			.thenReturn(Optional.of(studentX));
+
+		// Y: already MARKED_FOR_REMOVAL, will be reactivated
+		User studentY = existing("A555", "y@x.com", "studentY");
+		setId(studentY, UUID.randomUUID());
+		studentY.markForRemoval();
+		when(userRepositoryForApproval.findByUsername("studentY"))
+			.thenReturn(Optional.of(studentY));
+
+		// Diff: X in removed, Y in added
+		StudentImportDiff diff = new StudentImportDiff(
+			List.of("studentY"),
+			List.of("studentX"),
+			List.of(),
+			List.of());
+		when(diffService.diff(any(), any())).thenReturn(diff);
+
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+			new ParsedStudentRow(1, "Y", "Student", "A555", "y@x.com", "studentY", "2024")), List.of());
+
+		service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+
+		// X should be saved as MARKED_FOR_REMOVAL
+		verify(userRepositoryForApproval).save(argThat(u ->
+			"studentX".equals(u.getUsername()) && u.getStatus() == UserStatus.MARKED_FOR_REMOVAL));
+
+		// Y should be saved as ACTIVE (un-marked)
+		verify(userRepositoryForApproval).save(argThat(u ->
+			"studentY".equals(u.getUsername()) && u.getStatus() == UserStatus.ACTIVE));
 	}
 }

@@ -134,6 +134,16 @@ public class User {
 		this.status = UserStatus.ACTIVE;
 	}
 
+	/** Marks the user INACTIVE, e.g. when a DELETE_STUDENTS operation confirms their OS account was deleted. */
+	public void deactivate() {
+		this.status = UserStatus.INACTIVE;
+	}
+
+	/** Marks the user for removal (F5): a removed-by-re-import student awaiting confirmed deletion. Cannot log in (isEnabled() requires ACTIVE). */
+	public void markForRemoval() {
+		this.status = UserStatus.MARKED_FOR_REMOVAL;
+	}
+
 	/**
 	 * Replaces the stored password hash. Used when a student sets their own
 	 * password via a one-time set-password token (PR #18 C3); the caller is

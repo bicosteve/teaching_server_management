@@ -61,4 +61,6 @@ build/
 ### Internal planning / agent artifacts ###
 docs/
 .superpowers/
+
+# Local-only spec source (never commit)
 Specification.docx

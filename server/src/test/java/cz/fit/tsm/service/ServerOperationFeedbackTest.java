@@ -34,6 +34,7 @@ import cz.fit.tsm.model.ServerOperationCourse;
 import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.model.ServerOperationType;
 import cz.fit.tsm.repository.CourseRepository;
+import cz.fit.tsm.repository.EnrollmentRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
@@ -60,6 +61,8 @@ class ServerOperationFeedbackTest {
 	private StudentImportService studentImportService;
 	private TeamImportService teamImportService;
 	private TeamProvisioningView teamProvisioningView;
+	private StudentDeletionView studentDeletionView;
+	private EnrollmentRepository enrollmentRepository;
 	private ServerOperationService service;
 
 	@BeforeEach
@@ -72,6 +75,8 @@ class ServerOperationFeedbackTest {
 		studentImportService = Mockito.mock(StudentImportService.class);
 		teamImportService = Mockito.mock(TeamImportService.class);
 		teamProvisioningView = Mockito.mock(TeamProvisioningView.class);
+		studentDeletionView = Mockito.mock(StudentDeletionView.class);
+		enrollmentRepository = Mockito.mock(EnrollmentRepository.class);
 
 		service = new ServerOperationService(
 			serverOperationRepository,
@@ -81,7 +86,9 @@ class ServerOperationFeedbackTest {
 			userRepository,
 			studentImportService,
 			teamImportService,
-			teamProvisioningView);
+			teamProvisioningView,
+			studentDeletionView,
+			enrollmentRepository);
 	}
 
 	private ServerOperation approvedCreateCourseOp() {
@@ -164,7 +171,7 @@ class ServerOperationFeedbackTest {
 		StudentImportService.ImportExecutionResult importResult =
 			new StudentImportService.ImportExecutionResult(
 				new StudentImportResultResponse(1, 0, 0, 0, 0, List.of(
-					new StudentImportRowOutcome(1, ImportOutcome.CREATED, "ok", "a"))),
+					new StudentImportRowOutcome(1, ImportOutcome.CREATED, "ok", "a")), null),
 				List.of(credA));
 		when(studentImportService.executeApproved(eq(COURSE_ID), any(ServerOperation.class),
 			argThat((Collection<String> c) -> c != null && c.contains("a") && !c.contains("b"))))
@@ -217,7 +224,7 @@ class ServerOperationFeedbackTest {
 			new StudentImportService.ImportExecutionResult(
 				new StudentImportResultResponse(1, 0, 0, 0, 1, List.of(
 					new StudentImportRowOutcome(1, ImportOutcome.ERROR, "some.error", "a"),
-					new StudentImportRowOutcome(2, ImportOutcome.CREATED, "ok", "b"))),
+					new StudentImportRowOutcome(2, ImportOutcome.CREATED, "ok", "b")), null),
 				List.of(new IssuedCredential("b", "http://localhost/set?b")));
 		when(studentImportService.executeApproved(any(), any(), any())).thenReturn(importResult);
 
@@ -260,7 +267,7 @@ class ServerOperationFeedbackTest {
 		// will be called with an empty list, so match any() for the stub.
 		when(studentImportService.executeApproved(any(), any(), any()))
 				.thenReturn(new StudentImportService.ImportExecutionResult(
-						new StudentImportResultResponse(0, 0, 0, 0, 0, List.of()),
+						new StudentImportResultResponse(0, 0, 0, 0, 0, List.of(), null),
 						List.of()));
 
 		// When: client reports success but sends no provisionedLogins (null)

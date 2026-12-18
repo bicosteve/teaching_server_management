@@ -25,9 +25,13 @@ import cz.fit.tsm.model.ServerOperationCourse;
 import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.model.ServerOperationType;
 import cz.fit.tsm.repository.CourseRepository;
+import cz.fit.tsm.repository.UserRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.service.StudentRowImporter.ImportRowResult;
+import cz.fit.tsm.dto.StudentImportDiff;
+import cz.fit.tsm.model.UserStatus;
+import cz.fit.tsm.service.StudentImportDiffService;
 import cz.fit.tsm.service.csv.ParsedStudentCsv;
 import cz.fit.tsm.service.csv.ParsedStudentRow;
 import cz.fit.tsm.service.csv.RowError;
@@ -58,15 +62,20 @@ public class StudentImportService {
 	private final StudentCsvParser parser;
 	private final ServerOperationRepository operationRepository;
 	private final ServerOperationCourseRepository operationCourseRepository;
+	private final StudentImportDiffService diffService;
+	private final UserRepository userRepository;
 
 	public StudentImportService(StudentRowImporter rowImporter, CourseRepository courseRepository,
 			StudentCsvParser parser, ServerOperationRepository operationRepository,
-			ServerOperationCourseRepository operationCourseRepository) {
+			ServerOperationCourseRepository operationCourseRepository,
+			StudentImportDiffService diffService, UserRepository userRepository) {
 		this.rowImporter = rowImporter;
 		this.courseRepository = courseRepository;
 		this.parser = parser;
 		this.operationRepository = operationRepository;
 		this.operationCourseRepository = operationCourseRepository;
+		this.diffService = diffService;
+		this.userRepository = userRepository;
 	}
 
 	/**
@@ -99,7 +108,8 @@ public class StudentImportService {
 		log.info("requestImport: enqueued IMPORT_STUDENTS op={} course={} teacher={} validRows={} errors={}",
 			saved.getId(), courseId, teacherId, parsed.validRows().size(), parsed.errors().size());
 
-		return previewResponse(parsed);
+		StudentImportDiff diff = diffService.diff(courseId, parsed);
+	return previewResponse(parsed).withDiff(diff);
 	}
 
 	/**
@@ -168,6 +178,29 @@ public class StudentImportService {
 			}
 		}
 
+		// Mark removed students for removal (F5): recompute diff live against current roster
+		ParsedStudentCsv decoded = new ParsedStudentCsv(validRows, parseErrors);
+		StudentImportDiff diff = diffService.diff(courseId, decoded);
+		for (String login : diff.removed()) {
+			userRepository.findByUsername(login).ifPresent(u -> {
+				u.markForRemoval();
+				userRepository.save(u);
+			});
+		}
+
+		// Clear the removal mark for students who reappear in this import (F2↔F5):
+		// a previously MARKED_FOR_REMOVAL student present again in the CSV is back,
+		// so restore them to ACTIVE. (Symmetric to the mark loop above; reuses the
+		// same live-recomputed diff.)
+		for (String login : reappearingLogins(diff)) {
+			userRepository.findByUsername(login).ifPresent(u -> {
+				if (u.getStatus() == UserStatus.MARKED_FOR_REMOVAL) {
+					u.activate();
+					userRepository.save(u);
+				}
+			});
+		}
+
 		rows.sort(Comparator.comparingInt(StudentImportRowOutcome::rowNumber));
 		log.info("executeApproved: course={} op={} created={} total={}",
 			courseId, operation.getId(), credentials.size(), rows.size());
@@ -213,5 +246,18 @@ public class StudentImportService {
 		}
 		rows.sort(Comparator.comparingInt(StudentImportRowOutcome::rowNumber));
 		return StudentImportResultResponse.from(rows);
+	}
+
+	/**
+	 * Returns the logins of students who reappear in this import (added, changed,
+	 * or unchanged) - used to clear the MARKED_FOR_REMOVAL status when a
+	 * previously-marked student is present again in the CSV.
+	 */
+	private static List<String> reappearingLogins(StudentImportDiff diff) {
+		List<String> all = new ArrayList<>(diff.added().size() + diff.changed().size() + diff.unchanged().size());
+		all.addAll(diff.added());
+		all.addAll(diff.changed());
+		all.addAll(diff.unchanged());
+		return all;
 	}
 }
