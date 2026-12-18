@@ -60,7 +60,8 @@ public class TeacherProjectController {
 		log.info("createProject: teacher={} course={} name={}", principal != null ? principal.getId() : null,
 				courseId, request.name());
 
-		Project project = projectService.createTeamProject(courseId, principal.getId(), request.name());
+		Project project = projectService.createTeamProject(courseId, principal.getId(), request.name(),
+				request.deadline());
 		return ProjectResponse.from(project);
 	}
 

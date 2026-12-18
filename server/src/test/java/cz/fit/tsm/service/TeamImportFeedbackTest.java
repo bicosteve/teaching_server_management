@@ -77,7 +77,7 @@ class TeamImportFeedbackTest {
                 operationRepository, operationProjectRepository, userRepository,
                 teamRepository, teamMembershipRepository);
 
-        Project project = new Project(COURSE_ID, "Project A", "TEAM");
+        Project project = new Project(COURSE_ID, "Project A", "TEAM", java.time.Instant.now());
         setIdViaReflection(project, PROJECT_ID);
         when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(project));
 

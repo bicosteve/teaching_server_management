@@ -1,5 +1,6 @@
 package cz.fit.tsm.model;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
@@ -26,16 +27,20 @@ public class Project {
     @Column(name = "type", nullable = false)
     private String type;
 
+    @Column(name = "deadline", nullable = false)
+    private Instant deadline;
+
     @Column(name = "status", insertable = false, updatable = false)
     private String status;
 
     protected Project() {
     }
 
-    public Project(UUID courseId, String name, String type) {
+    public Project(UUID courseId, String name, String type, Instant deadline) {
         this.courseId = courseId;
         this.name = name;
         this.type = type;
+        this.deadline = deadline;
     }
 
     public UUID getId() {
@@ -52,6 +57,10 @@ public class Project {
 
     public String getType() {
         return type;
+    }
+
+    public Instant getDeadline() {
+        return deadline;
     }
 
     public String getStatus() {
