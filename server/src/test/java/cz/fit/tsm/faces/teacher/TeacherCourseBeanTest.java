@@ -63,6 +63,13 @@ class TeacherCourseBeanTest {
 				mock(SubmissionScanService.class), mock(SubmissionStatusView.class));
 	}
 
+	private TeacherCourseBean newBean(CourseService courseService, HomeBean homeBean, TeacherNavBean nav,
+			AssistantScopeService ass, FolderProvisioningService folderProvisioningService,
+			SubmissionScanService submissionScanService, SubmissionStatusView submissionStatusView) {
+		return new TeacherCourseBean(courseService, homeBean, nav, ass, folderProvisioningService,
+				submissionScanService, submissionStatusView);
+	}
+
 	// --- isReadOnly() ---
 
 	@Test
@@ -192,5 +199,52 @@ class TeacherCourseBeanTest {
 		bean.provisionFolders();
 
 		verify(folderProvisioningService).requestProvisioning(courseId, teacherId);
+	}
+
+	// --- submission status memoization (M1) ---
+
+	@Test
+	void getSubmissionStatus_memoizesWithinSelection_rebuildsAfterScan() {
+		UUID teacherId = UUID.randomUUID();
+		UUID courseId = UUID.randomUUID();
+
+		HomeBean homeBean = mock(HomeBean.class);
+		UserPrincipal principal = mock(UserPrincipal.class);
+		when(principal.getRole()).thenReturn(UserRole.TEACHER);
+		when(principal.getId()).thenReturn(teacherId);
+		when(homeBean.getCurrentPrincipal()).thenReturn(principal);
+
+		UserResponse teacherUser = new UserResponse(
+				teacherId, "Teacher", "User", "t@test.com", "teacher",
+				UserRole.TEACHER, null, null);
+		when(homeBean.getCurrentUser()).thenReturn(teacherUser);
+
+		AssistantScopeService scopeService = mock(AssistantScopeService.class);
+		when(scopeService.canRead(principal, courseId)).thenReturn(true);
+
+		CourseResponse managed = new CourseResponse(
+				courseId, "PA1", "desc", "2026/2027", CourseStatus.SYNCED);
+		CourseService courseService = mock(CourseService.class);
+		when(courseService.getReadableCourse(principal, courseId)).thenReturn(managed);
+
+		SubmissionScanService scanService = mock(SubmissionScanService.class);
+		SubmissionStatusView statusView = mock(SubmissionStatusView.class);
+		when(statusView.build(courseId)).thenReturn(
+				new SubmissionStatusView.CourseStatus(java.util.List.of(), java.util.List.of()));
+
+		TeacherCourseBean bean = newBean(courseService, homeBean, mock(TeacherNavBean.class),
+				scopeService, mock(FolderProvisioningService.class), scanService, statusView);
+		bean.selectCourse(courseId);
+
+		// Simulate a render reading the status several times.
+		bean.getSubmissionStatus();
+		bean.getSubmissionStatus();
+		bean.getSubmissionStatus();
+		verify(statusView, times(1)).build(courseId);
+
+		// A scan invalidates the cache → next read rebuilds once.
+		bean.scanSubmissions();
+		bean.getSubmissionStatus();
+		verify(statusView, times(2)).build(courseId);
 	}
 }

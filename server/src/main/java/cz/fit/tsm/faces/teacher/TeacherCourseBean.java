@@ -53,6 +53,11 @@ public class TeacherCourseBean implements Serializable {
 	private CourseResponse selectedCourse;
 	private List<CourseResponse> courses = Collections.emptyList();
 
+	// Memoized submission status: the manage view reads it several times per
+	// render; rebuild only when the course changes or a scan was just requested.
+	private transient SubmissionStatusView.CourseStatus submissionStatusCache;
+	private UUID submissionStatusCourseId;
+
 	public TeacherCourseBean(CourseService courseService, HomeBean homeBean, @Lazy TeacherNavBean nav,
 			AssistantScopeService assistantScopeService,
 			FolderProvisioningService folderProvisioningService,
@@ -202,6 +207,7 @@ public class TeacherCourseBean implements Serializable {
 		}
 		try {
 			submissionScanService.requestScan(selectedCourse.id(), user.id());
+			submissionStatusCache = null;
 			Messages.infoKey("teacher.submission.scanRequested");
 		}
 		catch (ResponseStatusException ex) {
@@ -218,7 +224,12 @@ public class TeacherCourseBean implements Serializable {
 		if (selectedCourse == null) {
 			return new SubmissionStatusView.CourseStatus(java.util.List.of(), java.util.List.of());
 		}
-		return submissionStatusView.build(selectedCourse.id());
+		UUID courseId = selectedCourse.id();
+		if (submissionStatusCache == null || !courseId.equals(submissionStatusCourseId)) {
+			submissionStatusCache = submissionStatusView.build(courseId);
+			submissionStatusCourseId = courseId;
+		}
+		return submissionStatusCache;
 	}
 
 	public void cancelManage() {

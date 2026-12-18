@@ -1,5 +1,8 @@
 package cz.fit.tsm.dto;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -10,7 +13,7 @@ import java.util.UUID;
  * assignment) so ingest resolves the exact DB row despite one-way slugging.
  * Separate from {@link OperationExecutionFeedbackRequest} (that DTO is untouched).
  */
-public record SubmissionScanResultRequest(List<Entry> results) {
+public record SubmissionScanResultRequest(@NotNull @Valid List<Entry> results) {
 
 	/**
 	 * One scanned folder.

@@ -90,11 +90,15 @@ class TsmClient:
 		*,
 		results: list[dict[str, Any]],
 	) -> None:
-		"""POST a SCAN_SUBMISSIONS scan result (F11). Separate from feedback."""
-		self.post(
-			f"/api/admin/operations/{operation_id}/scan-result",
-			json={"results": results},
-		)
+		"""POST a SCAN_SUBMISSIONS scan result (F11). Separate from feedback.
+
+		The handler emits snake_case keys; the server DTO uses camelCase (no
+		snake_case Jackson strategy is configured). Translate here — same hand
+		mapping the feedback path uses for ``provisionedLogins`` — so the wire
+		fields bind to ``SubmissionScanResultRequest.Entry``.
+		"""
+		body = {"results": [_scan_entry_to_wire(entry) for entry in results]}
+		self.post(f"/api/admin/operations/{operation_id}/scan-result", json=body)
 
 	def get(self, path: str, **kwargs: Any) -> Any:
 		return self.request("GET", path, **kwargs)
@@ -129,3 +133,30 @@ def truncate_execution_result(value: str) -> str:
 		return value
 	suffix = "\n...[truncated]"
 	return value[: EXECUTION_RESULT_MAX_LEN - len(suffix)].rstrip() + suffix
+
+
+_SCAN_WIRE_KEYS = {
+	"track": "track",
+	"assignment_id": "assignmentId",
+	"student_login": "studentLogin",
+	"project_id": "projectId",
+	"team_id": "teamId",
+	"submitted": "submitted",
+	"submitted_at": "submittedAt",
+	"storage_path": "storagePath",
+}
+
+
+def _scan_entry_to_wire(entry: dict[str, Any]) -> dict[str, Any]:
+	"""Map a scan handler's snake_case entry to the camelCase server DTO.
+
+	Only known keys are forwarded; ``submitted`` always travels (the DTO
+	component is a primitive boolean, so a missing key would silently bind
+	``false`` and cause ingest to delete the row).
+	"""
+	wire: dict[str, Any] = {}
+	for snake, camel in _SCAN_WIRE_KEYS.items():
+		if snake in entry:
+			wire[camel] = entry[snake]
+	wire.setdefault("submitted", bool(entry.get("submitted", False)))
+	return wire
