@@ -26,7 +26,9 @@ import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.model.ServerOperationType;
 import cz.fit.tsm.model.ServerOperationProject;
 import cz.fit.tsm.model.User;
+import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.repository.CourseRepository;
+import cz.fit.tsm.repository.EnrollmentRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
@@ -46,6 +48,7 @@ public class ServerOperationService {
 	private final TeamImportService teamImportService;
 	private final TeamProvisioningView teamProvisioningView;
 	private final StudentDeletionView studentDeletionView;
+	private final EnrollmentRepository enrollmentRepository;
 
 	public ServerOperationService(ServerOperationRepository serverOperationRepository,
 			ServerOperationCourseRepository serverOperationCourseRepository,
@@ -55,7 +58,8 @@ public class ServerOperationService {
 			StudentImportService studentImportService,
 			TeamImportService teamImportService,
 			TeamProvisioningView teamProvisioningView,
-			StudentDeletionView studentDeletionView) {
+			StudentDeletionView studentDeletionView,
+			EnrollmentRepository enrollmentRepository) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
 		this.serverOperationProjectRepository = serverOperationProjectRepository;
@@ -65,6 +69,7 @@ public class ServerOperationService {
 		this.teamImportService = teamImportService;
 		this.teamProvisioningView = teamProvisioningView;
 		this.studentDeletionView = studentDeletionView;
+		this.enrollmentRepository = enrollmentRepository;
 	}
 
 	@Transactional(readOnly = true)
@@ -143,6 +148,11 @@ public class ServerOperationService {
 			var importResult = studentImportService.executeApproved(courseId, operation, effectiveLogins);
 					operation.markCompleted(IssuedCredentialCodec.encode(importResult.credentials()));
 				}
+				// On a mid-loop failure we mark the op FAILED but do NOT roll back:
+				// logins already deactivated earlier in the loop had their OS accounts
+				// genuinely deleted (the client reported them), so committing their
+				// INACTIVE state keeps the DB aligned with disk. A new DELETE_STUDENTS
+				// op handles any remaining logins. (Same pattern as IMPORT_STUDENTS.)
 				catch (RuntimeException ex) {
 					log.error("reportExecutionFeedback: import execution failed for op={}: {}", operationId, ex.toString());
 					operation.markFailed("Import execution failed: " + ex.getMessage());
@@ -161,9 +171,59 @@ public class ServerOperationService {
 					teamImportService.executeApproved(projectId, operation, effectiveLogins);
 					operation.markCompleted(result);
 				}
+				// On a mid-loop failure we mark the op FAILED but do NOT roll back:
+				// logins already deactivated earlier in the loop had their OS accounts
+				// genuinely deleted (the client reported them), so committing their
+				// INACTIVE state keeps the DB aligned with disk. A new DELETE_STUDENTS
+				// op handles any remaining logins. (Same pattern as IMPORT_STUDENTS.)
 				catch (RuntimeException ex) {
 					log.error("reportExecutionFeedback: team import execution failed for op={}: {}", operationId, ex.toString());
 					operation.markFailed("Import execution failed: " + ex.getMessage());
+				}
+			}
+			else if (operation.getType() == ServerOperationType.DELETE_STUDENTS) {
+				try {
+					Course course = linkedCourse(operationId);
+					if (course == null) {
+						throw new IllegalStateException("DELETE_STUDENTS operation " + operationId + " has no linked course");
+					}
+					UUID courseId = course.getId();
+					// Null-means-nobody coercion (same as IMPORT_STUDENTS): a missing
+					// provisionedLogins deactivates NOBODY, not everybody.
+					List<String> effectiveLogins = provisionedLogins != null ? provisionedLogins : List.of();
+					for (String login : effectiveLogins) {
+						User user = userRepository.findByUsername(login).orElse(null);
+						if (user == null) {
+							continue; // already gone from DB — skip
+						}
+						// INTEGRITY GATE: only act on a user still MARKED_FOR_REMOVAL AND
+						// still enrolled in THIS course. (Defends against a stale/wrong
+						// login in the feedback flipping an unrelated active user.)
+						if (user.getStatus() != UserStatus.MARKED_FOR_REMOVAL) {
+							continue;
+						}
+						if (!enrollmentRepository.existsByCourseIdAndStudentId(courseId, user.getId())) {
+							continue;
+						}
+						// deactivate() is GLOBAL (user INACTIVE everywhere) — the account
+						// is being removed, not merely dropped from this course. The
+						// enrollment delete below is course-scoped; a user in other courses
+						// keeps those rows but can no longer authenticate.
+						user.deactivate();
+						userRepository.save(user);
+						enrollmentRepository.deleteByCourseIdAndStudentId(courseId, user.getId());
+					}
+					operation.markCompleted(result);
+				}
+				// On a mid-loop failure we mark the op FAILED but do NOT roll back:
+				// logins already deactivated earlier in the loop had their OS accounts
+				// genuinely deleted (the client reported them), so committing their
+				// INACTIVE state keeps the DB aligned with disk. A new DELETE_STUDENTS
+				// op handles any remaining logins. (Same pattern as IMPORT_STUDENTS.)
+				catch (RuntimeException ex) {
+					log.error("reportExecutionFeedback: delete execution failed for op={}: {}", operationId, ex.toString());
+					operation.markFailed("Delete execution failed: " + ex.getMessage());
+					syncLinkedCourseStatus(operationId, CourseStatus.FAILED);
 				}
 			}
 			else {

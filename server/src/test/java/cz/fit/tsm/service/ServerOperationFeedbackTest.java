@@ -34,6 +34,7 @@ import cz.fit.tsm.model.ServerOperationCourse;
 import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.model.ServerOperationType;
 import cz.fit.tsm.repository.CourseRepository;
+import cz.fit.tsm.repository.EnrollmentRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
@@ -61,6 +62,7 @@ class ServerOperationFeedbackTest {
 	private TeamImportService teamImportService;
 	private TeamProvisioningView teamProvisioningView;
 	private StudentDeletionView studentDeletionView;
+	private EnrollmentRepository enrollmentRepository;
 	private ServerOperationService service;
 
 	@BeforeEach
@@ -74,6 +76,7 @@ class ServerOperationFeedbackTest {
 		teamImportService = Mockito.mock(TeamImportService.class);
 		teamProvisioningView = Mockito.mock(TeamProvisioningView.class);
 		studentDeletionView = Mockito.mock(StudentDeletionView.class);
+		enrollmentRepository = Mockito.mock(EnrollmentRepository.class);
 
 		service = new ServerOperationService(
 			serverOperationRepository,
@@ -84,7 +87,8 @@ class ServerOperationFeedbackTest {
 			studentImportService,
 			teamImportService,
 			teamProvisioningView,
-			studentDeletionView);
+			studentDeletionView,
+			enrollmentRepository);
 	}
 
 	private ServerOperation approvedCreateCourseOp() {
