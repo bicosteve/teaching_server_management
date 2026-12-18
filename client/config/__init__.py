@@ -42,6 +42,12 @@ USERDEL = "/usr/sbin/userdel"
 # Student login validation (Linux username constraints).
 STUDENT_LOGIN_PATTERN = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 
+# Slug path segments (exactly the output grammar of slugify): one or more
+# lowercase-alphanumeric groups joined by single hyphens, no leading/trailing
+# hyphen, empty rejected. Permits a leading digit (e.g. "3d-graphics"), unlike
+# STUDENT_LOGIN_PATTERN which must not be reused for slug segments.
+SLUG_SEGMENT_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
 # Absolute paths used by CourseDirectoryManager.
 MKDIR = "/bin/mkdir"
 MV = "/bin/mv"
