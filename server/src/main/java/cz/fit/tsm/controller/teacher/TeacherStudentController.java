@@ -7,17 +7,25 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
+import cz.fit.tsm.dto.DeleteStudentsRequest;
+import cz.fit.tsm.dto.DeleteStudentsResponse;
 import cz.fit.tsm.dto.StudentImportResultResponse;
+import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.security.UserPrincipal;
+import cz.fit.tsm.service.StudentAccountDeletionService;
 import cz.fit.tsm.service.StudentImportService;
 
 /**
@@ -35,9 +43,12 @@ public class TeacherStudentController {
 	private static final Logger log = LoggerFactory.getLogger(TeacherStudentController.class);
 
 	private final StudentImportService studentImportService;
+	private final StudentAccountDeletionService studentAccountDeletionService;
 
-	public TeacherStudentController(StudentImportService studentImportService) {
+	public TeacherStudentController(StudentImportService studentImportService,
+		StudentAccountDeletionService studentAccountDeletionService) {
 		this.studentImportService = studentImportService;
+		this.studentAccountDeletionService = studentAccountDeletionService;
 	}
 
 	@PostMapping(path = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -52,5 +63,17 @@ public class TeacherStudentController {
 		catch (IOException ex) {
 			throw new UncheckedIOException("Failed to read uploaded CSV", ex);
 		}
+	}
+
+	@PreAuthorize("hasRole('TEACHER')")
+	@PostMapping(path = "/delete", consumes = MediaType.APPLICATION_JSON_VALUE)
+	public DeleteStudentsResponse confirmDeletion(@AuthenticationPrincipal UserPrincipal principal,
+		@PathVariable UUID courseId, @RequestBody DeleteStudentsRequest request) {
+		if (request.logins() == null) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No logins provided");
+		}
+		ServerOperation op = studentAccountDeletionService.requestDeletion(courseId, principal.getId(),
+			request.logins());
+		return DeleteStudentsResponse.from(op, request.logins().size());
 	}
 }
