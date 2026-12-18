@@ -86,7 +86,9 @@ class StudentDeletionFeedbackTest {
 			studentDeletionView,
 			folderProvisioningView,
 			submissionScanView,
-			enrollmentRepository);
+			enrollmentRepository,
+			null,
+			null);
 	}
 
 	private static void setIdViaReflection(Object target, UUID id) {

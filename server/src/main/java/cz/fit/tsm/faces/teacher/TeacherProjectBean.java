@@ -20,12 +20,19 @@ import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.faces.common.Messages;
+import cz.fit.tsm.model.FirewallRules;
+import cz.fit.tsm.model.Team;
 import cz.fit.tsm.model.UserRole;
+import cz.fit.tsm.repository.FirewallRulesRepository;
 import cz.fit.tsm.repository.ProjectRepository;
+import cz.fit.tsm.repository.TeamRepository;
+import cz.fit.tsm.service.FirewallRuleService;
 import cz.fit.tsm.service.ProjectService;
 import cz.fit.tsm.service.TeamImportService;
 import cz.fit.tsm.service.csv.CsvFormatException;
 import jakarta.inject.Named;
+
+import java.util.UUID;
 
 /**
  * Backs the teacher's "Manage Projects" view (F7): lists the selected course's
@@ -50,19 +57,38 @@ public class TeacherProjectBean implements Serializable {
 	private final ProjectRepository projectRepository;
 	private final HomeBean homeBean;
 	private final TeacherCourseBean courseBean;
+	private final FirewallRuleService firewallRuleService;
+	private final TeamRepository teamRepository;
+	private final FirewallRulesRepository firewallRulesRepository;
 
 	private String newProjectName;
 	private LocalDateTime newProjectDeadline;
 	private ProjectResponse selectedProject;
 	private StudentImportResultResponse result;
 
+	private TeamRow selectedTeam;
+	private String firewallIptables;
+	private String firewallHostsAllow;
+
 	public TeacherProjectBean(ProjectService projectService, TeamImportService teamImportService,
-			ProjectRepository projectRepository, HomeBean homeBean, @Lazy TeacherCourseBean courseBean) {
+			ProjectRepository projectRepository, HomeBean homeBean, @Lazy TeacherCourseBean courseBean,
+			FirewallRuleService firewallRuleService, TeamRepository teamRepository,
+			FirewallRulesRepository firewallRulesRepository) {
 		this.projectService = projectService;
 		this.teamImportService = teamImportService;
 		this.projectRepository = projectRepository;
 		this.homeBean = homeBean;
 		this.courseBean = courseBean;
+		this.firewallRuleService = firewallRuleService;
+		this.teamRepository = teamRepository;
+		this.firewallRulesRepository = firewallRulesRepository;
+	}
+
+	/**
+	 * A team row for the firewall editor: the team id + name, plus the current
+	 * firewall rule state ({@code none}/{@code set}) and last write status.
+	 */
+	public record TeamRow(UUID id, String name, String ruleStatus, String lastWriteStatus) {
 	}
 
 	/**
@@ -190,5 +216,87 @@ public class TeacherProjectBean implements Serializable {
 
 	public void setNewProjectDeadline(LocalDateTime newProjectDeadline) {
 		this.newProjectDeadline = newProjectDeadline;
+	}
+
+	/**
+	 * The teams of a project, each decorated with its firewall rule state, loaded
+	 * fresh on render. (Per-project N+1 on firewall_rules — acceptable for the
+	 * small team counts here; batch-later nit.)
+	 */
+	public List<TeamRow> getTeams(UUID projectId) {
+		if (projectId == null) {
+			return List.of();
+		}
+		return teamRepository.findByProjectId(projectId).stream()
+				.map(this::toTeamRow)
+				.toList();
+	}
+
+	private TeamRow toTeamRow(Team team) {
+		FirewallRules row = firewallRulesRepository.findByTeamId(team.getId()).orElse(null);
+		String ruleStatus = row == null ? "none" : "set";
+		String lastWriteStatus = row == null ? null : row.getLastWriteStatus();
+		return new TeamRow(team.getId(), team.getName(), ruleStatus, lastWriteStatus);
+	}
+
+	/**
+	 * Selects a team for the firewall editor and pre-fills the two rule fields
+	 * from its stored row (empty if none yet).
+	 */
+	public void editFirewallRules(TeamRow team) {
+		this.selectedTeam = team;
+		FirewallRules row = firewallRulesRepository.findByTeamId(team.id()).orElse(null);
+		this.firewallIptables = row == null ? "" : nullToEmpty(row.getIptablesRules());
+		this.firewallHostsAllow = row == null ? "" : nullToEmpty(row.getHostsAllow());
+	}
+
+	/**
+	 * Validates (via the service) and submits the selected team's firewall rules,
+	 * enqueuing the write op. Surfaces validation errors via {@link Messages}
+	 * without throwing (mirrors {@link #handleUpload}).
+	 */
+	@PreAuthorize("hasRole('TEACHER')")
+	public void saveFirewallRules() {
+		UserResponse user = homeBean.getCurrentUser();
+		if (user == null || selectedTeam == null) {
+			Messages.errorKey("teacher.firewall.noTeam");
+			return;
+		}
+		try {
+			firewallRuleService.submit(selectedTeam.id(), user.id(),
+					firewallIptables != null ? firewallIptables : "",
+					firewallHostsAllow != null ? firewallHostsAllow : "");
+			Messages.infoKey("teacher.firewall.saved");
+		}
+		catch (ResponseStatusException ex) {
+			// The reason is an i18n key for a validation failure; resolve it.
+			String reason = ex.getReason();
+			Messages.error(reason != null ? Messages.get(reason)
+					: Messages.get("teacher.firewall.saveFailed"));
+		}
+	}
+
+	private static String nullToEmpty(String value) {
+		return value == null ? "" : value;
+	}
+
+	public TeamRow getSelectedTeam() {
+		return selectedTeam;
+	}
+
+	public String getFirewallIptables() {
+		return firewallIptables;
+	}
+
+	public void setFirewallIptables(String firewallIptables) {
+		this.firewallIptables = firewallIptables;
+	}
+
+	public String getFirewallHostsAllow() {
+		return firewallHostsAllow;
+	}
+
+	public void setFirewallHostsAllow(String firewallHostsAllow) {
+		this.firewallHostsAllow = firewallHostsAllow;
 	}
 }

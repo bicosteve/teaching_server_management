@@ -63,6 +63,33 @@ def run_sudo(command: list[str], password: str) -> None:
 		stderr=stderr,
 	)
 
+def run_sudo_with_content(command: list[str], password: str, content: str) -> None:
+	"""Run command under sudo, piping the sudo password then arbitrary *content* on stdin.
+
+	The password line is consumed by ``sudo -S``; everything after the first
+	newline is the payload the command reads from stdin (e.g. ``tee`` writing a
+	file). Content never appears in argv, so no rule text can be interpreted as
+	a shell token.
+	"""
+	reported = list(command)
+	completed = run_command(
+		[SUDO, "-S", "-k", "--", *command],
+		input_text=f"{password}\n{content}",
+	)
+	if completed.returncode == 0:
+		return
+
+	stderr = completed.stderr or ""
+	stdout = completed.stdout or ""
+	if is_sudo_auth_failure(stderr, stdout):
+		raise SudoAuthenticationError((stderr or stdout).strip() or "incorrect sudo password")
+	raise ShellCommandError(
+		reported,
+		completed.returncode,
+		stdout=stdout,
+		stderr=stderr,
+	)
+
 
 def is_sudo_auth_failure(stderr: str, stdout: str = "") -> bool:
 	text = f"{stderr}\n{stdout}".lower()

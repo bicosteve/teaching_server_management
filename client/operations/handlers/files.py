@@ -21,6 +21,8 @@ from operations.shell import run_sudo
 FILE_PERMISSION = {
 	"COURSE_GROUP_ONLY": "2770",
 	"PRIVATE_USER_ONLY": "0700",
+	"FIREWALL_DIR": "0750",
+	"FIREWALL_FILE": "0640",
 }
 
 # Canonical folder grammars admitted under FILES_ROOT. Each tuple is a sequence
@@ -32,7 +34,12 @@ _PATH_GRAMMARS = (
 	("slug", "slug", "assignments", "slug", "login"),  # assignment submission
 	("slug", "slug", "projects", "slug", "slug", "workspace"),  # team workspace
 	("slug", "slug", "projects", "slug", "slug", "submission"),  # team submission
+	("slug", "slug", "projects", "slug", "slug", "firewall"),  # team firewall dir
+	("slug", "slug", "projects", "slug", "slug", "firewall", "firewall_file"),  # firewall rule file
 )
+
+# The only filenames admitted inside a team's firewall/ directory (F9).
+_FIREWALL_FILENAMES = ("iptables.rules", "hosts.allow")
 
 
 def _segment_matches(matcher: str, value: str) -> bool:
@@ -40,6 +47,8 @@ def _segment_matches(matcher: str, value: str) -> bool:
 		return bool(SLUG_SEGMENT_PATTERN.fullmatch(value))
 	if matcher == "login":
 		return bool(STUDENT_LOGIN_PATTERN.fullmatch(value))
+	if matcher == "firewall_file":
+		return value in _FIREWALL_FILENAMES
 	return matcher == value
 
 
@@ -104,6 +113,20 @@ def team_submission_path(
 ) -> Path:
 	"""Shared team submission: <root>/projects/<slug>/<team-slug>/submission."""
 	return require_under_files_root(_team_root(course_name, academic_year, project_name, team_name) / "submission")
+
+def firewall_dir_path(
+	course_name: str, academic_year: str, project_name: str, team_name: str
+) -> Path:
+	"""Team firewall dir: <root>/projects/<slug>/<team-slug>/firewall."""
+	return require_under_files_root(_team_root(course_name, academic_year, project_name, team_name) / "firewall")
+
+def firewall_rules_path(
+	course_name: str, academic_year: str, project_name: str, team_name: str, filename: str
+) -> Path:
+	"""A single firewall rule file (iptables.rules or hosts.allow) under the team firewall dir."""
+	return require_under_files_root(
+		_team_root(course_name, academic_year, project_name, team_name) / "firewall" / filename
+	)
 
 
 def _team_root(

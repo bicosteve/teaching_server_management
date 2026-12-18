@@ -9,6 +9,7 @@ from operations.handlers.courses import (
 	UpdateCourseHandler,
 )
 from operations.handlers.files import CourseDirectoryManager
+from operations.handlers.firewall import FirewallRulesHandler
 from operations.handlers.groups import LinuxGroupManager
 from operations.handlers.provisioning import ProvisionFoldersHandler
 from operations.handlers.scanning import SubmissionScanHandler
@@ -34,6 +35,7 @@ class OperationDispatcher:
 			"IMPORT_TEAMS": TeamImportHandler(),
 			"PROVISION_FOLDERS": ProvisionFoldersHandler(),
 			"SCAN_SUBMISSIONS": SubmissionScanHandler(),
+			"WRITE_FIREWALL_RULES": FirewallRulesHandler(),
 		}
 
 	def execute(self, operation: dict[str, Any], *, sudo_password: str) -> dict:

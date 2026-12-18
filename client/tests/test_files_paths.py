@@ -9,6 +9,8 @@ import pytest
 from config import FILES_ROOT
 from operations.handlers.files import (
     assignment_submission_path,
+    firewall_dir_path,
+    firewall_rules_path,
     require_under_files_root,
     team_submission_path,
     team_workspace_path,
@@ -105,6 +107,41 @@ def test_helper_result_validated_under_root():
     assert require_under_files_root(
         assignment_submission_path("PA1", "2026/2027", "Lab 1", "ann")
     )
+    assert require_under_files_root(
+        team_workspace_path("PA1", "2026/2027", "Proj A", "Alpha Team")
+    )
+    assert require_under_files_root(
+        team_submission_path("PA1", "2026/2027", "Proj A", "Alpha Team")
+    )
+
+
+# --- F9: firewall/ grammar + helpers ---
+
+
+def test_firewall_dir_path_valid():
+    assert firewall_dir_path("PA1", "2026/2027", "Proj A", "Alpha Team") == (
+        ROOT / "2026-2027" / "pa1" / "projects" / "proj-a" / "alpha-team" / "firewall"
+    )
+
+
+def test_firewall_rules_path_valid():
+    for filename in ("iptables.rules", "hosts.allow"):
+        assert firewall_rules_path("PA1", "2026/2027", "Proj A", "Alpha Team", filename) == (
+            ROOT / "2026-2027" / "pa1" / "projects" / "proj-a" / "alpha-team" / "firewall" / filename
+        )
+
+
+def test_firewall_rules_path_rejects_bad_filename():
+    with pytest.raises(ValueError):
+        firewall_rules_path("PA1", "2026/2027", "Proj A", "Alpha Team", "evil.sh")
+
+
+def test_firewall_rules_path_rejects_traversal():
+    with pytest.raises(ValueError):
+        firewall_rules_path("PA1", "2026/2027", "Proj A", "Alpha Team", "..")
+
+
+def test_existing_grammars_still_accept():
     assert require_under_files_root(
         team_workspace_path("PA1", "2026/2027", "Proj A", "Alpha Team")
     )
