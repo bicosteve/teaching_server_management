@@ -229,10 +229,21 @@ public class ServerOperationService {
 					syncLinkedCourseStatus(operationId, CourseStatus.FAILED);
 				}
 			}
+			else if (operation.getType() == ServerOperationType.PROVISION_FOLDERS) {
+				// Folders are a client side-effect: no DB mutation to apply, and
+				// the linked course must NOT be flipped to SYNCED (unlike the
+				// course-lifecycle ops below). Just record the result.
+				operation.markCompleted(result);
+			}
 			else {
 				operation.markCompleted(result);
 				applySuccessfulExecution(operation);
 			}
+		}
+		else if (operation.getType() == ServerOperationType.PROVISION_FOLDERS) {
+			// Failure: mark FAILED but leave the linked course untouched —
+			// folder provisioning never owns course status.
+			operation.markFailed(result);
 		}
 		else {
 			operation.markFailed(result);

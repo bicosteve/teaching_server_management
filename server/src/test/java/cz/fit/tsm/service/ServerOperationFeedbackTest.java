@@ -343,4 +343,47 @@ class ServerOperationFeedbackTest {
 		assertEquals(Propagation.REQUIRES_NEW, tx.propagation(),
 			"executeApproved(UUID,ServerOperation,Collection) must use REQUIRES_NEW propagation");
 	}
+
+	/**
+	 * PROVISION_FOLDERS success marks the op COMPLETED and records the result,
+	 * but performs NO DB mutation — the folders are a client side-effect. In
+	 * particular the linked course must NOT be flipped to SYNCED.
+	 */
+	@Test
+	void provisionFolders_success_marksCompleted_noCourseMutation() {
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.PROVISION_FOLDERS, Map.of(),
+				ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		service.reportExecutionFeedback(OP_ID, true, "3 folder(s) created", List.of("ann"));
+
+		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+		assertEquals("3 folder(s) created", op.getExecutionResult());
+		// No course sync: folder provisioning never touches course state.
+		verify(courseRepository, never()).save(any(Course.class));
+	}
+
+	/**
+	 * PROVISION_FOLDERS failure marks the op FAILED and records the result,
+	 * with no course mutation.
+	 */
+	@Test
+	void provisionFolders_failure_marksFailed_noCourseMutation() {
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.PROVISION_FOLDERS, Map.of(),
+				ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		service.reportExecutionFeedback(OP_ID, false, "sudo failed", List.of());
+
+		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
+		verify(courseRepository, never()).save(any(Course.class));
+	}
 }
