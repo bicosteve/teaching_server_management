@@ -68,22 +68,29 @@ CREATE TABLE IF NOT EXISTS team_members (
 ALTER TABLE team_members ADD COLUMN IF NOT EXISTS project_id UUID REFERENCES projects (id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_team_members_project_student ON team_members (project_id, student_id);
 
-CREATE TABLE IF NOT EXISTS submissions (
-	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-	project_id UUID NOT NULL REFERENCES projects (id),
-	student_id UUID REFERENCES users (id),
-	team_id UUID REFERENCES teams (id),
-	storage_path TEXT NOT NULL,
-	submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CHECK (student_id IS NOT NULL OR team_id IS NOT NULL)
-);
-
 CREATE TABLE IF NOT EXISTS assignments (
 	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 	course_id UUID NOT NULL REFERENCES courses (id),
 	name TEXT NOT NULL,
 	description TEXT,
 	deadline TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS submissions (
+	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+	project_id UUID REFERENCES projects (id),
+	assignment_id UUID REFERENCES assignments (id),
+	student_id UUID REFERENCES users (id),
+	team_id UUID REFERENCES teams (id),
+	storage_path TEXT NOT NULL,
+	submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	CHECK (
+		(project_id IS NOT NULL AND team_id IS NOT NULL
+			AND assignment_id IS NULL AND student_id IS NULL)
+		OR
+		(assignment_id IS NOT NULL AND student_id IS NOT NULL
+			AND project_id IS NULL AND team_id IS NULL)
+	)
 );
 
 CREATE TABLE IF NOT EXISTS server_operations (
