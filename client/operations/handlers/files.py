@@ -21,6 +21,8 @@ from operations.shell import run_sudo
 FILE_PERMISSION = {
 	"COURSE_GROUP_ONLY": "2770",
 	"PRIVATE_USER_ONLY": "0700",
+	"FIREWALL_DIR": "0750",
+	"FIREWALL_FILE": "0640",
 }
 
 # Canonical folder grammars admitted under FILES_ROOT. Each tuple is a sequence
