@@ -50,6 +50,50 @@
 		<ui:include src="/teacher/fragments/course-description-editor.xhtml"/>
 	</p:card>
 
+	<p:card styleClass="mt-3">
+		<div class="flex align-items-center justify-content-between mb-3">
+			<h2 class="text-base font-medium m-0">#{msg['teacher.submission.heading']}</h2>
+			<p:commandButton value="#{msg['teacher.submission.scanNow']}" icon="pi pi-search"
+							 action="#{teacherCourseBean.scanSubmissions}"
+							 update=":appShell:appContent" process="@this"
+							 styleClass="ui-button-sm ui-button-outlined"
+							 rendered="#{not teacherCourseBean.readOnly}"/>
+		</div>
+
+		<ui:repeat value="#{teacherCourseBean.submissionStatus.assignments()}" var="a">
+			<h3 class="text-sm font-medium m-0 mb-2">#{msg['teacher.submission.assignment']}: #{a.name()}</h3>
+			<p:dataTable value="#{a.rows()}" var="row" stripedRows="true"
+						 styleClass="w-full mb-3" tableStyle="width:100%; table-layout:fixed"
+						 emptyMessage="#{msg['teacher.submission.rosterEmpty']}">
+				<p:column headerText="#{msg['teacher.submission.col.student']}" style="width:50%">
+					<span class="text-sm font-normal">#{row.login()}</span>
+				</p:column>
+				<p:column headerText="#{msg['teacher.submission.col.status']}" style="width:50%">
+					<p:tag value="#{row.submitted() ? (row.onTime() ? msg['teacher.submission.status.onTime'] : msg['teacher.submission.status.late']) : msg['teacher.submission.status.none']}"
+						   severity="#{row.submitted() ? (row.onTime() ? 'success' : 'warning') : 'danger'}"/>
+				</p:column>
+			</p:dataTable>
+		</ui:repeat>
+
+		<ui:repeat value="#{teacherCourseBean.submissionStatus.projects()}" var="pr">
+			<h3 class="text-sm font-medium m-0 mb-2">#{msg['teacher.submission.project']}: #{pr.name()}</h3>
+			<p:dataTable value="#{pr.rows()}" var="row" stripedRows="true"
+						 styleClass="w-full mb-3" tableStyle="width:100%; table-layout:fixed"
+						 emptyMessage="#{msg['teacher.submission.teamsEmpty']}">
+				<p:column headerText="#{msg['teacher.submission.col.team']}" style="width:50%">
+					<span class="text-sm font-normal">#{row.teamName()}</span>
+				</p:column>
+				<p:column headerText="#{msg['teacher.submission.col.status']}" style="width:50%">
+					<p:tag value="#{row.submitted() ? (row.onTime() ? msg['teacher.submission.status.onTime'] : msg['teacher.submission.status.late']) : msg['teacher.submission.status.none']}"
+						   severity="#{row.submitted() ? (row.onTime() ? 'success' : 'warning') : 'danger'}"/>
+				</p:column>
+			</p:dataTable>
+		</ui:repeat>
+
+		<p class="m-0 text-sm font-normal text-color-secondary"
+		   rendered="#{empty teacherCourseBean.submissionStatus.assignments() and empty teacherCourseBean.submissionStatus.projects()}">#{msg['teacher.submission.empty']}</p>
+	</p:card>
+
 	<p:confirmDialog global="true" showEffect="fade" hideEffect="fade" responsive="true">
 		<p:commandButton value="#{msg['teacher.course.remove']}" type="button"
 			styleClass="ui-confirmdialog-yes ui-button-danger" icon="pi pi-check"/>

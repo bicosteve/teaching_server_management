@@ -17,9 +17,11 @@ import org.springframework.web.bind.annotation.RestController;
 
 import cz.fit.tsm.dto.OperationExecutionFeedbackRequest;
 import cz.fit.tsm.dto.ServerOperationResponse;
+import cz.fit.tsm.dto.SubmissionScanResultRequest;
 import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.security.UserPrincipal;
 import cz.fit.tsm.service.ServerOperationService;
+import cz.fit.tsm.service.SubmissionScanService;
 import jakarta.validation.Valid;
 
 @RestController
@@ -29,9 +31,12 @@ public class AdminServerOperationController {
 	private static final Logger log = LoggerFactory.getLogger(AdminServerOperationController.class);
 
 	private final ServerOperationService serverOperationService;
+	private final SubmissionScanService submissionScanService;
 
-	public AdminServerOperationController(ServerOperationService serverOperationService) {
+	public AdminServerOperationController(ServerOperationService serverOperationService,
+			SubmissionScanService submissionScanService) {
 		this.serverOperationService = serverOperationService;
+		this.submissionScanService = submissionScanService;
 	}
 
 	@GetMapping
@@ -57,5 +62,14 @@ public class AdminServerOperationController {
 		log.info("feedback: admin={} op={} success={}", principal.getId(), operationId, request.success());
 		return serverOperationService.reportExecutionFeedback(
 				operationId, request.success(), request.executionResult(), request.provisionedLogins());
+	}
+
+	@PostMapping(path = "/{operationId}/scan-result", consumes = MediaType.APPLICATION_JSON_VALUE)
+	public void scanResult(@AuthenticationPrincipal UserPrincipal principal,
+			@PathVariable UUID operationId,
+			@Valid @RequestBody SubmissionScanResultRequest request) {
+		log.info("scanResult: admin={} op={} results={}", principal.getId(), operationId,
+				request.results() == null ? 0 : request.results().size());
+		submissionScanService.ingest(operationId, request);
 	}
 }

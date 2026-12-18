@@ -11,6 +11,7 @@ from operations.handlers.courses import (
 from operations.handlers.files import CourseDirectoryManager
 from operations.handlers.groups import LinuxGroupManager
 from operations.handlers.provisioning import ProvisionFoldersHandler
+from operations.handlers.scanning import SubmissionScanHandler
 from operations.handlers.students import StudentDeleteHandler, StudentImportHandler
 from operations.handlers.teams import TeamImportHandler
 
@@ -32,6 +33,7 @@ class OperationDispatcher:
 			"DELETE_STUDENTS": StudentDeleteHandler(),
 			"IMPORT_TEAMS": TeamImportHandler(),
 			"PROVISION_FOLDERS": ProvisionFoldersHandler(),
+			"SCAN_SUBMISSIONS": SubmissionScanHandler(),
 		}
 
 	def execute(self, operation: dict[str, Any], *, sudo_password: str) -> dict:
