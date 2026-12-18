@@ -1,0 +1,13 @@
+"""Tests for OperationDispatcher routing (F9 adds WRITE_FIREWALL_RULES)."""
+
+from __future__ import annotations
+
+from operations.dispatcher import OperationDispatcher
+from operations.handlers.firewall import FirewallRulesHandler
+
+
+def test_routes_write_firewall_rules():
+    dispatcher = OperationDispatcher()
+    assert isinstance(
+        dispatcher.handlers["WRITE_FIREWALL_RULES"], FirewallRulesHandler
+    )
