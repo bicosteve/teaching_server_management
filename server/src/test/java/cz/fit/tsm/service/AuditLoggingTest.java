@@ -124,4 +124,66 @@ class AuditLoggingTest {
 		verify(auditService).record(eq(ADMIN_ID),
 				eq("GENERATED CREATE_COURSE (op " + shortId() + ")"));
 	}
+
+	@Test
+	void feedback_completed_recordsConfirmed() {
+		// An approved CREATE_COURSE completes directly on success=true.
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.CREATE_COURSE, Map.of(),
+				ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+		UUID approvedBy = op.getApprovedBy();
+
+		Course course = new Course(UUID.randomUUID(), "C", "D", "2024", CourseStatus.APPROVED);
+		setIdViaReflection(course, COURSE_ID);
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+		when(courseRepository.save(any(Course.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		service.reportExecutionFeedback(OP_ID, true, "ok", List.of());
+
+		verify(auditService).record(eq(approvedBy),
+				eq("CONFIRMED CREATE_COURSE (op " + shortId() + ")"));
+	}
+
+	@Test
+	void feedback_successButFailed_recordsNothing() {
+		// IMPORT_STUDENTS enters the success block but the executor throws -> markFailed.
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+				new ParsedStudentRow(1, "A", "B", "A001", "a@x.com", "a", "2024")), List.of());
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.IMPORT_STUDENTS, StudentImportPayload.encode(parsed),
+				ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		Course course = new Course(UUID.randomUUID(), "C", "D", "2024", CourseStatus.APPROVED);
+		setIdViaReflection(course, COURSE_ID);
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+		when(studentImportService.executeApproved(any(), any(), any()))
+				.thenThrow(new RuntimeException("boom"));
+
+		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a"));
+
+		verify(auditService, never()).record(any(), startsWith("CONFIRMED"));
+	}
+
+	@Test
+	void feedback_failure_recordsNothing() {
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.CREATE_COURSE, Map.of(),
+				ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+
+		service.reportExecutionFeedback(OP_ID, false, "err", null);
+
+		verify(auditService, never()).record(any(), startsWith("CONFIRMED"));
+	}
 }

@@ -298,6 +298,12 @@ public class ServerOperationService {
 			syncLinkedCourseStatus(operationId, CourseStatus.FAILED);
 		}
 		serverOperationRepository.save(operation);
+		// Audit CONFIRMED only when the op actually ended COMPLETED — several
+		// import/delete paths enter the success block and then markFailed, so we
+		// key off the terminal status, never the success flag.
+		if (operation.isCompleted()) {
+			auditService.record(operation.getApprovedBy(), auditAction("CONFIRMED", operation));
+		}
 		log.info("reportExecutionFeedback: op={} success={} type={}",
 			operationId, success, operation.getType());
 		return get(operationId);
