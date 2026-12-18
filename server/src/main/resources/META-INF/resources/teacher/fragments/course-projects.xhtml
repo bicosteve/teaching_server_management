@@ -15,6 +15,11 @@
                     <p:inputText id="newProjectName" value="#{teacherProjectBean.newProjectName}"
                                  styleClass="w-full" maxlength="200"/>
                 </div>
+                <div class="flex flex-column gap-1">
+                    <label for="newProjectDeadline" class="text-sm font-normal text-color-secondary">#{msg['teacher.project.deadline']}</label>
+                    <p:datePicker id="newProjectDeadline" value="#{teacherProjectBean.newProjectDeadline}"
+                                  showTime="true" showButtonBar="true" styleClass="w-full"/>
+                </div>
                 <p:commandButton value="#{msg['teacher.project.create']}" icon="pi pi-plus"
                                  styleClass="ui-button-sm"
                                  action="#{teacherProjectBean.createProject}"
