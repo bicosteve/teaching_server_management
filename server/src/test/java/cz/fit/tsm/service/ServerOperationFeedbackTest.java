@@ -386,4 +386,64 @@ class ServerOperationFeedbackTest {
 		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
 		verify(courseRepository, never()).save(any(Course.class));
 	}
+
+	/**
+	 * Approving a PROVISION_FOLDERS op must NOT touch the linked course's
+	 * status. Unlike IMPORT_TEAMS (which links a project, so the course sync
+	 * is a no-op), PROVISION_FOLDERS links the course DIRECTLY — so the
+	 * generic approve-path syncLinkedCourseStatus(APPROVED) would otherwise
+	 * knock a live SYNCED course down to APPROVED and strand it there (the
+	 * feedback branch deliberately never re-syncs). Folder provisioning never
+	 * owns course status.
+	 */
+	@Test
+	void provisionFolders_approve_leavesLinkedCourseSynced() {
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.PROVISION_FOLDERS, Map.of(),
+				ServerOperationStatus.PENDING, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		Course course = new Course(UUID.randomUUID(), "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		setIdViaReflection(course, COURSE_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+
+		service.approve(OP_ID, ADMIN_ID);
+
+		assertEquals(ServerOperationStatus.APPROVED, op.getStatus());
+		// Course must remain SYNCED: folder provisioning never owns course status.
+		assertEquals(CourseStatus.SYNCED, course.getStatus());
+		verify(courseRepository, never()).save(any(Course.class));
+	}
+
+	/**
+	 * Symmetric to approve: rejecting a PROVISION_FOLDERS op must also leave
+	 * the directly-linked course untouched (no REJECTED flip).
+	 */
+	@Test
+	void provisionFolders_reject_leavesLinkedCourseSynced() {
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.PROVISION_FOLDERS, Map.of(),
+				ServerOperationStatus.PENDING, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		Course course = new Course(UUID.randomUUID(), "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		setIdViaReflection(course, COURSE_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+
+		service.reject(OP_ID, ADMIN_ID);
+
+		assertEquals(ServerOperationStatus.REJECTED, op.getStatus());
+		assertEquals(CourseStatus.SYNCED, course.getStatus());
+		verify(courseRepository, never()).save(any(Course.class));
+	}
 }

@@ -118,7 +118,12 @@ public class ServerOperationService {
 		assertPending(operation);
 		operation.markApproved(adminId);
 		serverOperationRepository.save(operation);
-		syncLinkedCourseStatus(operationId, CourseStatus.APPROVED);
+		// PROVISION_FOLDERS links its course DIRECTLY but must never own course
+		// status (folders are a pure client side-effect). The other course-linked
+		// ops drive the course lifecycle, so only they sync here.
+		if (operation.getType() != ServerOperationType.PROVISION_FOLDERS) {
+			syncLinkedCourseStatus(operationId, CourseStatus.APPROVED);
+		}
 		log.info("approve: op={} admin={} type={}", operationId, adminId, operation.getType());
 	}
 
@@ -128,7 +133,10 @@ public class ServerOperationService {
 		assertPending(operation);
 		operation.markRejected();
 		serverOperationRepository.save(operation);
-		syncLinkedCourseStatus(operationId, CourseStatus.REJECTED);
+		// See approve(): folder provisioning never mutates the linked course.
+		if (operation.getType() != ServerOperationType.PROVISION_FOLDERS) {
+			syncLinkedCourseStatus(operationId, CourseStatus.REJECTED);
+		}
 		log.info("reject: op={} admin={}", operationId, adminId);
 	}
 
