@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.UUID;
 
 import org.springframework.context.annotation.Lazy;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.annotation.SessionScope;
 import org.springframework.web.server.ResponseStatusException;
@@ -20,6 +21,9 @@ import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.faces.common.Messages;
 import cz.fit.tsm.model.CourseStatus;
 import cz.fit.tsm.model.ServerOperationStatus;
+import cz.fit.tsm.model.UserRole;
+import cz.fit.tsm.security.UserPrincipal;
+import cz.fit.tsm.service.AssistantScopeService;
 import cz.fit.tsm.service.CourseService;
 import jakarta.inject.Named;
 
@@ -34,6 +38,7 @@ public class TeacherCourseBean implements Serializable {
 	private final CourseService courseService;
 	private final HomeBean homeBean;
 	private final TeacherNavBean nav;
+	private final AssistantScopeService assistantScopeService;
 
 	private String editId;
 	private String name;
@@ -42,29 +47,36 @@ public class TeacherCourseBean implements Serializable {
 	private CourseResponse selectedCourse;
 	private List<CourseResponse> courses = Collections.emptyList();
 
-	public TeacherCourseBean(CourseService courseService, HomeBean homeBean, @Lazy TeacherNavBean nav) {
+	public TeacherCourseBean(CourseService courseService, HomeBean homeBean, @Lazy TeacherNavBean nav,
+			AssistantScopeService assistantScopeService) {
 		this.courseService = courseService;
 		this.homeBean = homeBean;
 		this.nav = nav;
+		this.assistantScopeService = assistantScopeService;
 		reloadCourses();
 		prepareCreate();
 	}
 
 	public void reloadCourses() {
-		UserResponse user = homeBean.getCurrentUser();
-		courses = user == null ? List.of() : courseService.listCourses(user.id());
+		UserPrincipal principal = homeBean.getCurrentPrincipal();
+		courses = principal == null ? List.of() : courseService.listReadableCourses(principal);
 		selectedCourse = null;
 	}
 
 	public boolean selectCourse(UUID courseId) {
-		UserResponse user = homeBean.getCurrentUser();
-		if (user == null) {
+		UserPrincipal principal = homeBean.getCurrentPrincipal();
+		if (principal == null) {
+			Messages.errorKey("teacher.course.forbidden");
+			selectedCourse = null;
+			return false;
+		}
+		if (!assistantScopeService.canRead(principal, courseId)) {
 			Messages.errorKey("teacher.course.forbidden");
 			selectedCourse = null;
 			return false;
 		}
 		try {
-			selectedCourse = courseService.getCourse(courseId, user.id());
+			selectedCourse = courseService.getReadableCourse(principal, courseId);
 			return true;
 		}
 		catch (ResponseStatusException ex) {
@@ -107,6 +119,7 @@ public class TeacherCourseBean implements Serializable {
 		}
 	}
 
+	@PreAuthorize("hasRole('TEACHER')")
 	public void saveManagedCourse() {
 		UserResponse user = homeBean.getCurrentUser();
 		if (user == null || selectedCourse == null) {
@@ -128,6 +141,7 @@ public class TeacherCourseBean implements Serializable {
 		}
 	}
 
+	@PreAuthorize("hasRole('TEACHER')")
 	public void removeManagedCourse() {
 		UserResponse user = homeBean.getCurrentUser();
 		if (user == null || selectedCourse == null) {
@@ -179,6 +193,7 @@ public class TeacherCourseBean implements Serializable {
 		}
 	}
 
+	@PreAuthorize("hasRole('TEACHER')")
 	public void saveCourse() {
 		UserResponse user = homeBean.getCurrentUser();
 		if (user == null) {
@@ -216,6 +231,11 @@ public class TeacherCourseBean implements Serializable {
 
 	public boolean isEditMode() {
 		return editId != null && !editId.isBlank();
+	}
+
+	public boolean isReadOnly() {
+		UserResponse u = homeBean.getCurrentUser();
+		return u != null && u.role() == UserRole.TA;
 	}
 
 	public String getEditId() {

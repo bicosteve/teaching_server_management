@@ -37,6 +37,14 @@ public class HomeBean {
 		return null;
 	}
 
+	public UserPrincipal getCurrentPrincipal() {
+		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+		if (auth != null && auth.getPrincipal() instanceof UserPrincipal principal) {
+			return principal;
+		}
+		return null;
+	}
+
 	public String logout() {
 		log.info("logout: invalidating session");
 		SecurityContextHolder.clearContext();
@@ -69,6 +77,7 @@ public class HomeBean {
 			case ADMIN -> "/includes/nav-admin.xhtml";
 			case TEACHER -> "/includes/nav-teacher.xhtml";
 			case STUDENT -> "/includes/nav-student.xhtml";
+			case TA -> "/includes/nav-teacher.xhtml";
 		};
 	}
 

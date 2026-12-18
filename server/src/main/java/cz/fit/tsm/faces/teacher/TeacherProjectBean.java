@@ -7,6 +7,7 @@ import java.util.List;
 
 import org.primefaces.event.FileUploadEvent;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.annotation.SessionScope;
 import org.springframework.web.server.ResponseStatusException;
@@ -17,6 +18,7 @@ import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.faces.common.Messages;
+import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.repository.ProjectRepository;
 import cz.fit.tsm.service.ProjectService;
 import cz.fit.tsm.service.TeamImportService;
@@ -65,6 +67,7 @@ public class TeacherProjectBean implements Serializable {
 	 * then clears the form. No teams are created — the teacher imports a CSV
 	 * afterwards.
 	 */
+	@PreAuthorize("hasRole('TEACHER')")
 	public void createProject() {
 		UserResponse user = homeBean.getCurrentUser();
 		CourseResponse course = courseBean.getSelectedCourse();
@@ -93,6 +96,7 @@ public class TeacherProjectBean implements Serializable {
 	 * per-row preview for display. Mirrors
 	 * {@link TeacherStudentBean#handleUpload(FileUploadEvent)}.
 	 */
+	@PreAuthorize("hasRole('TEACHER')")
 	public void handleUpload(FileUploadEvent event) {
 		UserResponse user = homeBean.getCurrentUser();
 		if (user == null || selectedProject == null) {
@@ -146,6 +150,11 @@ public class TeacherProjectBean implements Serializable {
 
 	public boolean isHasResult() {
 		return result != null;
+	}
+
+	public boolean isReadOnly() {
+		UserResponse u = homeBean.getCurrentUser();
+		return u != null && u.role() == UserRole.TA;
 	}
 
 	/** Localised one-line summary of the import counts for the view. */

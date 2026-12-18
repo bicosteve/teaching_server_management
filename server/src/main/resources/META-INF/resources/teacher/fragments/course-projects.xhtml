@@ -18,7 +18,8 @@
                 <p:commandButton value="#{msg['teacher.project.create']}" icon="pi pi-plus"
                                  styleClass="ui-button-sm"
                                  action="#{teacherProjectBean.createProject}"
-                                 update=":appShell:appContent"/>
+ update=":appShell:appContent"
+ rendered="#{not teacherProjectBean.readOnly}"/>
             </div>
         </h:form>
     </p:card>
@@ -43,7 +44,8 @@
                                      styleClass="ui-button-sm ui-button-outlined"
                                      process="@this" update=":teamImportDialog"
                                      actionListener="#{teacherProjectBean.selectProject(project)}"
-                                     oncomplete="PF('teamImportDialogWv').show()"/>
+ oncomplete="PF('teamImportDialogWv').show()"
+ rendered="#{not teacherProjectBean.readOnly}"/>
                 </p:column>
             </p:dataTable>
         </h:form>
@@ -63,7 +65,8 @@
                               allowTypes="/(\.|\/)(csv)$/" accept=".csv"
                               listener="#{teacherProjectBean.handleUpload}"
                               oncomplete="PF('teamImportDialogWv').hide()"
-                              update=":appShell:appContent"/>
+ update=":appShell:appContent"
+ rendered="#{not teacherProjectBean.readOnly}"/>
             </div>
         </h:form>
     </p:dialog>

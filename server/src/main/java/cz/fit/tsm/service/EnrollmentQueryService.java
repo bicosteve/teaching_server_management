@@ -11,51 +11,85 @@ import org.springframework.web.server.ResponseStatusException;
 
 import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.repository.CourseRepository;
 import cz.fit.tsm.repository.EnrollmentRepository;
 import cz.fit.tsm.repository.UserRepository;
+import cz.fit.tsm.security.UserPrincipal;
 
 /**
- * Read-only roster query backing the teacher's "Manage Students" view (PR #18
- * C2): lists the students currently enrolled in a course, ordered by username,
- * after verifying the caller owns the course. Loaded fresh on each render so the
- * roster never depends on a transient import summary.
- */
+* Read-only roster query backing the teacher's "Manage Students" view (PR #18
+* C2): lists the students currently enrolled in a course, ordered by username,
+* after verifying the caller owns the course. Loaded fresh on each render so the
+* roster never depends on a transient import summary.
+*/
 @Service
 public class EnrollmentQueryService {
 
 	private final CourseRepository courseRepository;
 	private final EnrollmentRepository enrollmentRepository;
 	private final UserRepository userRepository;
+	private final AssistantScopeService assistantScopeService;
 
 	public EnrollmentQueryService(CourseRepository courseRepository,
-			EnrollmentRepository enrollmentRepository, UserRepository userRepository) {
+			EnrollmentRepository enrollmentRepository, UserRepository userRepository,
+			AssistantScopeService assistantScopeService) {
 		this.courseRepository = courseRepository;
 		this.enrollmentRepository = enrollmentRepository;
 		this.userRepository = userRepository;
+		this.assistantScopeService = assistantScopeService;
 	}
 
 	/**
-	 * The students currently enrolled in {@code courseId}, ordered by username.
-	 * Verifies the teacher owns the course (404 otherwise); returns an empty list
-	 * when the course has no enrolments.
-	 */
+	* The students currently enrolled in {@code courseId}, ordered by username.
+	* Verifies the teacher owns the course (404 otherwise); returns an empty list
+	* when the course has no enrolments.
+	*/
 	@Transactional(readOnly = true)
 	public List<UserResponse> listEnrolled(UUID courseId, UUID teacherId) {
 		courseRepository.findByIdAndTeacherId(courseId, teacherId)
-				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+		.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
 
+		return rosterOf(courseId);
+	}
+
+	/**
+	* Role-aware roster query: returns the enrolled students for a course the
+	* principal is allowed to read. For {@code TEACHER} this is the existing
+	* owner-checked path; for {@code TA} it requires {@code canRead} before
+	* fetching the roster; all other roles get an empty list. A null principal
+	* or null role returns an empty list (the view renders an empty roster
+	* cleanly rather than throwing an error page).
+	*/
+	@Transactional(readOnly = true)
+	public List<UserResponse> listEnrolledReadable(UserPrincipal principal, UUID courseId) {
+		if (principal == null || principal.getRole() == null) {
+			return List.of();
+		}
+		return switch (principal.getRole()) {
+		case TEACHER -> listEnrolled(courseId, principal.getId());
+		case TA -> {
+			if (!assistantScopeService.canRead(principal, courseId)) {
+				yield List.of();
+			}
+			yield rosterOf(courseId);
+		}
+		default -> List.of();
+		};
+	}
+
+	/** Fetches and sorts the enrolled students for a course (no owner check). */
+	private List<UserResponse> rosterOf(UUID courseId) {
 		List<UUID> studentIds = enrollmentRepository.findByCourseId(courseId).stream()
-				.map(Enrollment::getStudentId)
-				.toList();
+		.map(Enrollment::getStudentId)
+		.toList();
 		if (studentIds.isEmpty()) {
 			return List.of();
 		}
-
 		return userRepository.findAllById(studentIds).stream()
-				.map(UserResponse::from)
-				.sorted(Comparator.comparing(UserResponse::username,
-						Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
-				.toList();
+		.map(UserResponse::from)
+		.sorted(Comparator.comparing(UserResponse::username,
+		Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
+		.toList();
 	}
 }
