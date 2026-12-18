@@ -30,6 +30,7 @@ import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.service.StudentRowImporter.ImportRowResult;
 import cz.fit.tsm.dto.StudentImportDiff;
+import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.service.StudentImportDiffService;
 import cz.fit.tsm.service.csv.ParsedStudentCsv;
 import cz.fit.tsm.service.csv.ParsedStudentRow;
@@ -187,6 +188,19 @@ public class StudentImportService {
 			});
 		}
 
+		// Clear the removal mark for students who reappear in this import (F2↔F5):
+		// a previously MARKED_FOR_REMOVAL student present again in the CSV is back,
+		// so restore them to ACTIVE. (Symmetric to the mark loop above; reuses the
+		// same live-recomputed diff.)
+		for (String login : reappearingLogins(diff)) {
+			userRepository.findByUsername(login).ifPresent(u -> {
+				if (u.getStatus() == UserStatus.MARKED_FOR_REMOVAL) {
+					u.activate();
+					userRepository.save(u);
+				}
+			});
+		}
+
 		rows.sort(Comparator.comparingInt(StudentImportRowOutcome::rowNumber));
 		log.info("executeApproved: course={} op={} created={} total={}",
 			courseId, operation.getId(), credentials.size(), rows.size());
@@ -232,5 +246,18 @@ public class StudentImportService {
 		}
 		rows.sort(Comparator.comparingInt(StudentImportRowOutcome::rowNumber));
 		return StudentImportResultResponse.from(rows);
+	}
+
+	/**
+	 * Returns the logins of students who reappear in this import (added, changed,
+	 * or unchanged) - used to clear the MARKED_FOR_REMOVAL status when a
+	 * previously-marked student is present again in the CSV.
+	 */
+	private static List<String> reappearingLogins(StudentImportDiff diff) {
+		List<String> all = new ArrayList<>(diff.added().size() + diff.changed().size() + diff.unchanged().size());
+		all.addAll(diff.added());
+		all.addAll(diff.changed());
+		all.addAll(diff.unchanged());
+		return all;
 	}
 }

@@ -270,6 +270,34 @@ class StudentImportApprovalTest {
 		verify(enrollmentRepository, never()).deleteById(any());
 	}
 
+	@Test
+	void executeApproved_reappearingMarkedStudent_isReactivated() {
+		// A student who was MARKED_FOR_REMOVAL reappears in the new CSV (added) → restored to ACTIVE
+		User backStudent = existing("A888", "back@x.com", "backLogin");
+		setId(backStudent, UUID.randomUUID());
+		backStudent.markForRemoval();
+		when(userRepositoryForApproval.findByUsername("backLogin"))
+				.thenReturn(Optional.of(backStudent));
+
+		// Stub the diff to return this login as added (student reappears in CSV)
+		StudentImportDiff diffWithAdded = new StudentImportDiff(
+				List.of("backLogin"),
+				List.of(),
+				List.of(),
+				List.of());
+		when(diffService.diff(any(), any())).thenReturn(diffWithAdded);
+
+		// CSV has the reappearing student
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+				new ParsedStudentRow(1, "Back", "Student", "A888", "back@x.com", "backLogin", "2024")), List.of());
+
+		service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+
+		// Verify the reappearing student was saved with ACTIVE status
+		verify(userRepositoryForApproval).save(argThat(u -> u.getStatus() == UserStatus.ACTIVE));
+		assertEquals(UserStatus.ACTIVE, backStudent.getStatus());
+	}
+
 	private static void setIdViaReflection(Object target, UUID id) {
 		try {
 			java.lang.reflect.Field f = target.getClass().getDeclaredField("id");
@@ -278,5 +306,78 @@ class StudentImportApprovalTest {
 		} catch (ReflectiveOperationException e) {
 			throw new RuntimeException(e);
 		}
+	}
+
+	/**
+	 * An ACTIVE student who appears in the {@code unchanged} bucket should NOT be
+	 * saved by the un-mark loop (the guard {@code status == MARKED_FOR_REMOVAL}
+	 * skips them). This test proves the no-op guard works.
+	 */
+	@Test
+	void executeApproved_reappearingActiveStudent_notReSaved() {
+		User activeStudent = existing("A777", "active@x.com", "activeLogin");
+		setId(activeStudent, UUID.randomUUID());
+		// Status is already ACTIVE from existing(...)
+		when(userRepositoryForApproval.findByUsername("activeLogin"))
+			.thenReturn(Optional.of(activeStudent));
+
+		// Student appears in unchanged — not in added/removed
+		StudentImportDiff diffWithUnchanged = new StudentImportDiff(
+			List.of(),
+			List.of(),
+			List.of(),
+			List.of("activeLogin"));
+		when(diffService.diff(any(), any())).thenReturn(diffWithUnchanged);
+
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+			new ParsedStudentRow(1, "Active", "Student", "A777", "active@x.com", "activeLogin", "2024")), List.of());
+
+		service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+
+		// The un-mark loop should NOT save an already-ACTIVE student
+		verify(userRepositoryForApproval, never()).save(argThat(u -> "activeLogin".equals(u.getUsername())));
+	}
+
+	/**
+	 * In a single approved import: student X is in the {@code removed} bucket
+	 * (ACTIVE → should be MARKED_FOR_REMOVAL) AND student Y starts as
+	 * MARKED_FOR_REMOVAL and is in the {@code added} bucket (→ should be
+	 * un-marked to ACTIVE). Both paths coexist correctly.
+	 */
+	@Test
+	void executeApproved_marksRemovedAndUnmarksReappearing_sameImport() {
+		// X: currently ACTIVE, will be marked for removal
+		User studentX = existing("A666", "x@x.com", "studentX");
+		setId(studentX, UUID.randomUUID());
+		when(userRepositoryForApproval.findByUsername("studentX"))
+			.thenReturn(Optional.of(studentX));
+
+		// Y: already MARKED_FOR_REMOVAL, will be reactivated
+		User studentY = existing("A555", "y@x.com", "studentY");
+		setId(studentY, UUID.randomUUID());
+		studentY.markForRemoval();
+		when(userRepositoryForApproval.findByUsername("studentY"))
+			.thenReturn(Optional.of(studentY));
+
+		// Diff: X in removed, Y in added
+		StudentImportDiff diff = new StudentImportDiff(
+			List.of("studentY"),
+			List.of("studentX"),
+			List.of(),
+			List.of());
+		when(diffService.diff(any(), any())).thenReturn(diff);
+
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+			new ParsedStudentRow(1, "Y", "Student", "A555", "y@x.com", "studentY", "2024")), List.of());
+
+		service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+
+		// X should be saved as MARKED_FOR_REMOVAL
+		verify(userRepositoryForApproval).save(argThat(u ->
+			"studentX".equals(u.getUsername()) && u.getStatus() == UserStatus.MARKED_FOR_REMOVAL));
+
+		// Y should be saved as ACTIVE (un-marked)
+		verify(userRepositoryForApproval).save(argThat(u ->
+			"studentY".equals(u.getUsername()) && u.getStatus() == UserStatus.ACTIVE));
 	}
 }
