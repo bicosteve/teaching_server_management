@@ -40,7 +40,8 @@ public record ServerOperationResponse(
 	}
 
 	public static ServerOperationResponse from(ServerOperation operation, String requestedByName,
-			String approvedByName, String linkedCourseName, String linkedCourseAcademicYear) {
+			String approvedByName, String linkedCourseName, String linkedCourseAcademicYear,
+			Map<String, Object> teamProvisioning) {
 		Map<String, Object> payload = new LinkedHashMap<>(operation.getPayload());
 		if (operation.getType() == ServerOperationType.IMPORT_STUDENTS) {
 			Map<String, Object> provisioning = new LinkedHashMap<>();
@@ -48,6 +49,9 @@ public record ServerOperationResponse(
 			provisioning.put("academic_year", linkedCourseAcademicYear);
 			provisioning.put("students", StudentImportPayload.provisioningStudents(operation.getPayload()));
 			payload.put("provisioning", provisioning);
+		}
+		else if (operation.getType() == ServerOperationType.IMPORT_TEAMS && teamProvisioning != null) {
+			payload.put("provisioning", teamProvisioning);
 		}
 		String target = blankToNull(stringValue(payload.get("previous_name")));
 		if (target == null) {

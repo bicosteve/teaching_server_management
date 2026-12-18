@@ -75,7 +75,7 @@ class StudentImportPayloadTest {
 				UUID.randomUUID());
 
 		ServerOperationResponse response = ServerOperationResponse.from(
-				op, "Requester Name", "Approver Name", "Software Engineering", "2024/2025");
+				op, "Requester Name", "Approver Name", "Software Engineering", "2024/2025", null);
 
 		Object provisioning = response.payload().get("provisioning");
 		assertNotNull(provisioning, "provisioning key must be present for IMPORT_STUDENTS");

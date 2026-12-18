@@ -58,6 +58,9 @@ CREATE TABLE IF NOT EXISTS team_members (
 	PRIMARY KEY (team_id, student_id)
 );
 
+ALTER TABLE team_members ADD COLUMN IF NOT EXISTS project_id UUID REFERENCES projects (id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_team_members_project_student ON team_members (project_id, student_id);
+
 CREATE TABLE IF NOT EXISTS submissions (
 	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 	project_id UUID NOT NULL REFERENCES projects (id),
@@ -84,6 +87,11 @@ CREATE TABLE IF NOT EXISTS server_operations (
 CREATE TABLE IF NOT EXISTS server_operation_courses (
 	operation_id UUID PRIMARY KEY REFERENCES server_operations (id) ON DELETE CASCADE,
 	course_id UUID NOT NULL REFERENCES courses (id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS server_operation_projects (
+	operation_id UUID PRIMARY KEY REFERENCES server_operations (id) ON DELETE CASCADE,
+	project_id UUID NOT NULL REFERENCES projects (id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS audit_logs (
@@ -114,6 +122,7 @@ CREATE INDEX IF NOT EXISTS idx_submissions_team_id ON submissions (team_id);
 CREATE INDEX IF NOT EXISTS idx_server_operations_requested_by ON server_operations (requested_by);
 CREATE INDEX IF NOT EXISTS idx_server_operations_approved_by ON server_operations (approved_by);
 CREATE INDEX IF NOT EXISTS idx_server_operation_courses_course_id ON server_operation_courses (course_id);
+CREATE INDEX IF NOT EXISTS idx_server_operation_projects_project_id ON server_operation_projects (project_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id ON audit_logs (user_id);
 CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user_id ON password_reset_tokens (user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_users_admission_number ON users (admission_number) WHERE admission_number IS NOT NULL;

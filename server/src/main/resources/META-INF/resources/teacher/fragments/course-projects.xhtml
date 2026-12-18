@@ -1,11 +1,94 @@
 <ui:composition xmlns="http://www.w3.org/1999/xhtml"
-	xmlns:ui="jakarta.faces.facelets"
-	xmlns:p="http://primefaces.org/ui">
-	<p:messages id="courseProjectsMessages" showDetail="false" closable="true" styleClass="mb-3"/>
-	<ui:include src="/teacher/fragments/course-context-header.xhtml">
-		<ui:param name="title" value="#{msg['nav.manageProjects']}"/>
-	</ui:include>
-	<p:card>
-		<p class="m-0 text-sm font-normal text-color-secondary">#{msg['teacher.course.projectsEmpty']}</p>
-	</p:card>
+                xmlns:ui="jakarta.faces.facelets"
+                xmlns:h="jakarta.faces.html"
+                xmlns:p="http://primefaces.org/ui">
+    <p:messages id="courseProjectsMessages" showDetail="false" closable="true" styleClass="mb-3"/>
+    <ui:include src="/teacher/fragments/course-context-header.xhtml">
+        <ui:param name="title" value="#{msg['nav.manageProjects']}"/>
+    </ui:include>
+
+    <p:card styleClass="mb-3">
+        <h:form id="createProjectForm">
+            <div class="flex align-items-end gap-2 flex-wrap">
+                <div class="flex flex-column gap-1 flex-grow-1">
+                    <label for="newProjectName" class="text-sm font-normal text-color-secondary">#{msg['teacher.project.name']}</label>
+                    <p:inputText id="newProjectName" value="#{teacherProjectBean.newProjectName}"
+                                 styleClass="w-full" maxlength="200"/>
+                </div>
+                <p:commandButton value="#{msg['teacher.project.create']}" icon="pi pi-plus"
+                                 styleClass="ui-button-sm"
+                                 action="#{teacherProjectBean.createProject}"
+                                 update=":appShell:appContent"/>
+            </div>
+        </h:form>
+    </p:card>
+
+    <p:card styleClass="mb-3">
+        <h2 class="text-base font-medium m-0 mb-3">#{msg['teacher.project.heading']}</h2>
+        <h:form id="projectsForm">
+            <p:dataTable id="projects" value="#{teacherProjectBean.projects}" var="project"
+                         stripedRows="true" styleClass="w-full" tableStyle="width:100%; table-layout:fixed"
+                         emptyMessage="#{msg['teacher.course.projectsEmpty']}">
+                <p:column headerText="#{msg['teacher.project.col.name']}" style="width:45%">
+                    <span class="text-sm font-normal">#{project.name()}</span>
+                </p:column>
+                <p:column headerText="#{msg['teacher.project.col.type']}" style="width:20%">
+                    <span class="text-sm font-normal text-color-secondary">#{project.type()}</span>
+                </p:column>
+                <p:column headerText="#{msg['teacher.project.col.status']}" style="width:20%">
+                    <p:tag value="#{project.status()}" rendered="#{not empty project.status()}"/>
+                </p:column>
+                <p:column headerText="" style="width:15%">
+                    <p:commandButton value="#{msg['teacher.project.importTeams']}" icon="pi pi-upload"
+                                     styleClass="ui-button-sm ui-button-outlined"
+                                     process="@this" update=":teamImportDialog"
+                                     actionListener="#{teacherProjectBean.selectProject(project)}"
+                                     oncomplete="PF('teamImportDialogWv').show()"/>
+                </p:column>
+            </p:dataTable>
+        </h:form>
+    </p:card>
+
+    <p:dialog id="teamImportDialog" widgetVar="teamImportDialogWv"
+              header="#{msg['teacher.project.importTeams']}" modal="true" resizable="false"
+              draggable="false" closeOnEscape="true" width="480"
+              styleClass="team-import-dialog">
+        <h:form id="teamImportForm" enctype="multipart/form-data">
+            <div class="flex flex-column gap-3">
+                <span class="text-sm font-normal text-color-secondary"
+                      rendered="#{not empty teacherProjectBean.selectedProject}">#{teacherProjectBean.selectedProject.name()}</span>
+                <span class="text-sm font-normal text-color-secondary">#{msg['f7.teamImport.uploadHint']}</span>
+                <p:fileUpload mode="advanced" auto="true" skinSimple="true"
+                              label="#{msg['f7.teamImport.chooseFile']}"
+                              allowTypes="/(\.|\/)(csv)$/" accept=".csv"
+                              listener="#{teacherProjectBean.handleUpload}"
+                              oncomplete="PF('teamImportDialogWv').hide()"
+                              update=":appShell:appContent"/>
+            </div>
+        </h:form>
+    </p:dialog>
+
+    <p:card rendered="#{teacherProjectBean.hasResult}">
+        <h2 class="text-base font-medium m-0 mb-3">#{msg['f7.teamImport.submittedForApproval']}</h2>
+        <p class="m-0 mb-3 text-sm font-normal text-color-secondary">#{teacherProjectBean.summary}</p>
+
+        <p:dataTable id="teamImportRows" value="#{teacherProjectBean.result.rows()}" var="row"
+                     stripedRows="true" styleClass="w-full" tableStyle="width:100%; table-layout:fixed">
+            <p:column headerText="#{msg['f1.import.col.row']}" style="width:10%">
+                <span class="text-sm font-normal">#{row.rowNumber()}</span>
+            </p:column>
+            <p:column headerText="#{msg['f1.import.col.outcome']}" style="width:20%">
+                <p:tag value="#{msg['f1.import.outcome.'.concat(row.outcome().name())]}"
+                       severity="#{row.outcome().name() eq 'ERROR' ? 'danger'
+                                   : (row.outcome().name() eq 'PENDING' ? 'warning' : 'success')}"/>
+            </p:column>
+            <p:column headerText="#{msg['f1.import.col.message']}" style="width:50%">
+                <span class="block overflow-hidden white-space-nowrap text-overflow-ellipsis text-sm font-normal text-color-secondary"
+                      title="#{msg[row.messageKey()]}">#{msg[row.messageKey()]}</span>
+            </p:column>
+            <p:column headerText="#{msg['teacher.project.col.admissionNumber']}" style="width:20%">
+                <span class="text-sm font-normal">#{row.login()}</span>
+            </p:column>
+        </p:dataTable>
+    </p:card>
 </ui:composition>

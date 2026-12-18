@@ -1,0 +1,168 @@
+package cz.fit.tsm.faces.teacher;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.Serializable;
+import java.util.List;
+
+import org.primefaces.event.FileUploadEvent;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.stereotype.Component;
+import org.springframework.web.context.annotation.SessionScope;
+import org.springframework.web.server.ResponseStatusException;
+
+import cz.fit.tsm.dto.CourseResponse;
+import cz.fit.tsm.dto.ProjectResponse;
+import cz.fit.tsm.dto.StudentImportResultResponse;
+import cz.fit.tsm.dto.UserResponse;
+import cz.fit.tsm.faces.common.HomeBean;
+import cz.fit.tsm.faces.common.Messages;
+import cz.fit.tsm.repository.ProjectRepository;
+import cz.fit.tsm.service.ProjectService;
+import cz.fit.tsm.service.TeamImportService;
+import cz.fit.tsm.service.csv.CsvFormatException;
+import jakarta.inject.Named;
+
+/**
+ * Backs the teacher's "Manage Projects" view (F7): lists the selected course's
+ * team-projects, creates a team-project, and accepts a
+ * {@code team_name,admission_number} CSV upload for a project. The upload
+ * validates the rows and enqueues an admin-approval request — no Team or Linux
+ * group is created here; the teacher sees a preview of the row outcomes.
+ *
+ * <p>Mirrors {@link TeacherStudentBean}: {@link #handleUpload(FileUploadEvent)}
+ * reads the uploaded file's stream, calls the service, and stores the result
+ * rows for display, handling errors via {@link Messages}.
+ */
+@Named
+@Component
+@SessionScope
+public class TeacherProjectBean implements Serializable {
+
+	private static final long serialVersionUID = 1L;
+
+	private final ProjectService projectService;
+	private final TeamImportService teamImportService;
+	private final ProjectRepository projectRepository;
+	private final HomeBean homeBean;
+	private final TeacherCourseBean courseBean;
+
+	private String newProjectName;
+	private ProjectResponse selectedProject;
+	private StudentImportResultResponse result;
+
+	public TeacherProjectBean(ProjectService projectService, TeamImportService teamImportService,
+			ProjectRepository projectRepository, HomeBean homeBean, @Lazy TeacherCourseBean courseBean) {
+		this.projectService = projectService;
+		this.teamImportService = teamImportService;
+		this.projectRepository = projectRepository;
+		this.homeBean = homeBean;
+		this.courseBean = courseBean;
+	}
+
+	/**
+	 * Creates a team-project in the selected course from {@link #newProjectName},
+	 * then clears the form. No teams are created — the teacher imports a CSV
+	 * afterwards.
+	 */
+	public void createProject() {
+		UserResponse user = homeBean.getCurrentUser();
+		CourseResponse course = courseBean.getSelectedCourse();
+		if (user == null || course == null) {
+			Messages.errorKey("f7.teamImport.noCourse");
+			return;
+		}
+		if (newProjectName == null || newProjectName.isBlank()) {
+			Messages.errorKey("teacher.project.nameRequired");
+			return;
+		}
+		try {
+			projectService.createTeamProject(course.id(), user.id(), newProjectName.trim());
+			newProjectName = null;
+			Messages.infoKey("teacher.project.created");
+		}
+		catch (ResponseStatusException ex) {
+			Messages.error(ex.getReason() != null ? ex.getReason()
+					: Messages.get("teacher.project.createFailed"));
+		}
+	}
+
+	/**
+	 * Handles a team CSV upload for the selected project: reads the file's stream,
+	 * enqueues the import (PENDING — no users/teams created), and stores the
+	 * per-row preview for display. Mirrors
+	 * {@link TeacherStudentBean#handleUpload(FileUploadEvent)}.
+	 */
+	public void handleUpload(FileUploadEvent event) {
+		UserResponse user = homeBean.getCurrentUser();
+		if (user == null || selectedProject == null) {
+			Messages.errorKey("f7.teamImport.noProject");
+			return;
+		}
+
+		this.result = null;
+		try (InputStream in = event.getFile().getInputStream()) {
+			this.result = teamImportService.requestImport(selectedProject.id(), user.id(), in);
+			Messages.info(Messages.get("f7.teamImport.requested"));
+		}
+		catch (CsvFormatException ex) {
+			Messages.errorKey("f7.teamImport.badHeader");
+		}
+		catch (ResponseStatusException ex) {
+			Messages.error(ex.getReason() != null ? ex.getReason() : Messages.get("f7.teamImport.failed"));
+		}
+		catch (IOException ex) {
+			Messages.errorKey("f7.teamImport.failed");
+		}
+	}
+
+	/** Selects the project a subsequent team-CSV upload applies to. */
+	public void selectProject(ProjectResponse project) {
+		this.selectedProject = project;
+		this.result = null;
+	}
+
+	/**
+	 * The team-projects in the selected course, loaded fresh on each render so it
+	 * never depends on a transient summary. Empty when no course is selected.
+	 */
+	public List<ProjectResponse> getProjects() {
+		CourseResponse course = courseBean.getSelectedCourse();
+		if (course == null) {
+			return List.of();
+		}
+		return projectRepository.findByCourseId(course.id()).stream()
+				.map(ProjectResponse::from)
+				.toList();
+	}
+
+	public ProjectResponse getSelectedProject() {
+		return selectedProject;
+	}
+
+	public StudentImportResultResponse getResult() {
+		return result;
+	}
+
+	public boolean isHasResult() {
+		return result != null;
+	}
+
+	/** Localised one-line summary of the import counts for the view. */
+	public String getSummary() {
+		if (result == null) {
+			return "";
+		}
+		return Messages.get("f1.import.previewCounts")
+				.replace("{0}", Integer.toString(result.pending()))
+				.replace("{1}", Integer.toString(result.errors()));
+	}
+
+	public String getNewProjectName() {
+		return newProjectName;
+	}
+
+	public void setNewProjectName(String newProjectName) {
+		this.newProjectName = newProjectName;
+	}
+}

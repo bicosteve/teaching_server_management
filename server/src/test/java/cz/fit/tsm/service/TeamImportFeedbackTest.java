@@ -1,0 +1,234 @@
+package cz.fit.tsm.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
+
+import cz.fit.tsm.dto.ImportOutcome;
+import cz.fit.tsm.dto.StudentImportResultResponse;
+import cz.fit.tsm.dto.StudentImportRowOutcome;
+import cz.fit.tsm.model.Project;
+import cz.fit.tsm.model.ServerOperation;
+import cz.fit.tsm.model.ServerOperationStatus;
+import cz.fit.tsm.model.ServerOperationType;
+import cz.fit.tsm.model.Team;
+import cz.fit.tsm.model.TeamMembership;
+import cz.fit.tsm.model.User;
+import cz.fit.tsm.model.UserRole;
+import cz.fit.tsm.model.UserStatus;
+import cz.fit.tsm.repository.CourseRepository;
+import cz.fit.tsm.repository.ProjectRepository;
+import cz.fit.tsm.repository.ServerOperationProjectRepository;
+import cz.fit.tsm.repository.ServerOperationRepository;
+import cz.fit.tsm.repository.TeamMembershipRepository;
+import cz.fit.tsm.repository.TeamRepository;
+import cz.fit.tsm.repository.UserRepository;
+import cz.fit.tsm.service.csv.ParsedTeamCsv;
+import cz.fit.tsm.service.csv.ParsedTeamRow;
+import cz.fit.tsm.service.csv.TeamCsvParser;
+
+/**
+ * Tests the feedback-success (execute) side of {@link TeamImportService}: on a
+ * client-reported successful apply, create {@code Team}/{@code TeamMembership}
+ * rows ONLY for the logins the client actually provisioned (F7 Task 8). Mirrors
+ * {@code StudentImportApprovalTest} / the IMPORT_STUDENTS feedback flow.
+ */
+class TeamImportFeedbackTest {
+
+    private static final UUID PROJECT_ID = UUID.randomUUID();
+    private static final UUID COURSE_ID = UUID.randomUUID();
+
+    private ProjectRepository projectRepository;
+    private CourseRepository courseRepository;
+    private UserRepository userRepository;
+    private TeamRepository teamRepository;
+    private TeamMembershipRepository teamMembershipRepository;
+    private TeamCsvParser parser;
+    private ServerOperationRepository operationRepository;
+    private ServerOperationProjectRepository operationProjectRepository;
+    private TeamImportService service;
+
+    @BeforeEach
+    void setUp() {
+        projectRepository = Mockito.mock(ProjectRepository.class);
+        courseRepository = Mockito.mock(CourseRepository.class);
+        userRepository = Mockito.mock(UserRepository.class);
+        teamRepository = Mockito.mock(TeamRepository.class);
+        teamMembershipRepository = Mockito.mock(TeamMembershipRepository.class);
+        parser = Mockito.mock(TeamCsvParser.class);
+        operationRepository = Mockito.mock(ServerOperationRepository.class);
+        operationProjectRepository = Mockito.mock(ServerOperationProjectRepository.class);
+
+        service = new TeamImportService(projectRepository, courseRepository, parser,
+                operationRepository, operationProjectRepository, userRepository,
+                teamRepository, teamMembershipRepository);
+
+        Project project = new Project(COURSE_ID, "Project A", "TEAM");
+        setIdViaReflection(project, PROJECT_ID);
+        when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(project));
+
+        when(teamRepository.save(any(Team.class))).thenAnswer(inv -> {
+            Team t = inv.getArgument(0);
+            if (t.getId() == null) {
+                setIdViaReflection(t, UUID.randomUUID());
+            }
+            return t;
+        });
+        when(teamMembershipRepository.save(any(TeamMembership.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+    }
+
+    private static void setIdViaReflection(Object target, UUID id) {
+        try {
+            java.lang.reflect.Field f = target.getClass().getDeclaredField("id");
+            f.setAccessible(true);
+            f.set(target, id);
+        }
+        catch (ReflectiveOperationException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private User student(String admissionNumber, String login) {
+        User u = new User("First", "Last", login + "@x.com", "hash",
+                UserRole.STUDENT, login, UserStatus.ACTIVE, admissionNumber, "2024");
+        setIdViaReflection(u, UUID.randomUUID());
+        when(userRepository.findByAdmissionNumber(admissionNumber)).thenReturn(Optional.of(u));
+        return u;
+    }
+
+    private ServerOperation teamOp(ParsedTeamRow... rows) {
+        ParsedTeamCsv parsed = new ParsedTeamCsv(List.of(rows), List.of());
+        Map<String, Object> payload = TeamImportPayload.encode(parsed);
+        ServerOperation op = new ServerOperation(
+                ServerOperationType.IMPORT_TEAMS, payload,
+                ServerOperationStatus.APPROVED, UUID.randomUUID());
+        setIdViaReflection(op, UUID.randomUUID());
+        return op;
+    }
+
+    /**
+     * (a) Payload assigns ann and bob to team Alpha, but the client confirms it
+     * only provisioned ["ann"]. Alpha is created and ann gets a membership;
+     * bob's row is ERROR notProvisioned and no membership is created for bob.
+     */
+    @Test
+    void feedbackSuccess_createsMembershipsOnlyForProvisionedLogins() {
+        User ann = student("A001", "ann");
+        student("A002", "bob");
+        ServerOperation op = teamOp(
+                new ParsedTeamRow(1, "Alpha", "A001"),
+                new ParsedTeamRow(2, "Alpha", "A002"));
+
+        when(teamRepository.findByProjectIdAndName(PROJECT_ID, "Alpha")).thenReturn(Optional.empty());
+
+        StudentImportResultResponse response =
+                service.executeApproved(PROJECT_ID, op, List.of("ann"));
+
+        verify(teamMembershipRepository).deleteByProjectId(PROJECT_ID);
+
+        ArgumentCaptor<TeamMembership> captor = ArgumentCaptor.forClass(TeamMembership.class);
+        verify(teamMembershipRepository).save(captor.capture());
+        assertEquals(ann.getId(), captor.getValue().getStudentId());
+        assertEquals(PROJECT_ID, captor.getValue().getProjectId());
+
+        assertEquals(1, response.created());
+        StudentImportRowOutcome bobRow = response.rows().stream()
+                .filter(r -> r.rowNumber() == 2).findFirst().orElseThrow();
+        assertEquals(ImportOutcome.ERROR, bobRow.outcome());
+        assertEquals("f7.teamImport.row.notProvisioned", bobRow.messageKey());
+    }
+
+    /**
+     * (b) Null provisionedLogins means "import nobody" (the feedback branch
+     * coerces null to empty). No memberships are created; every row is ERROR.
+     */
+    @Test
+    void feedbackSuccess_nullProvisionedLogins_importsNobody() {
+        student("A001", "ann");
+        student("A002", "bob");
+        ServerOperation op = teamOp(
+                new ParsedTeamRow(1, "Alpha", "A001"),
+                new ParsedTeamRow(2, "Alpha", "A002"));
+
+        StudentImportResultResponse response =
+                service.executeApproved(PROJECT_ID, op, List.of());
+
+        verify(teamMembershipRepository).deleteByProjectId(PROJECT_ID);
+        verify(teamMembershipRepository, never()).save(any(TeamMembership.class));
+
+        assertEquals(0, response.created());
+        assertEquals(2, response.errors());
+        assertTrue(response.rows().stream()
+                .allMatch(r -> r.outcome() == ImportOutcome.ERROR
+                        && "f7.teamImport.row.notProvisioned".equals(r.messageKey())));
+    }
+
+    /**
+     * (b') Same "import nobody" outcome when provisionedLogins is a direct
+     * {@code null} argument (not just an empty list): the per-row
+     * {@code provisionedLogins == null} guard coerces it to empty, so no
+     * memberships are created and every row is ERROR notProvisioned.
+     */
+    @Test
+    void executeApproved_nullProvisionedLogins_importsNobody() {
+        student("A001", "ann");
+        student("A002", "bob");
+        ServerOperation op = teamOp(
+                new ParsedTeamRow(1, "Alpha", "A001"),
+                new ParsedTeamRow(2, "Alpha", "A002"));
+
+        StudentImportResultResponse response =
+                service.executeApproved(PROJECT_ID, op, null);
+
+        verify(teamMembershipRepository).deleteByProjectId(PROJECT_ID);
+        verify(teamMembershipRepository, never()).save(any(TeamMembership.class));
+
+        assertEquals(0, response.created());
+        assertEquals(2, response.errors());
+        assertTrue(response.rows().stream()
+                .allMatch(r -> r.outcome() == ImportOutcome.ERROR
+                        && "f7.teamImport.row.notProvisioned".equals(r.messageKey())));
+    }
+
+    /**
+     * (c) Re-import fully replaces memberships: ann previously in Alpha, new
+     * CSV moves ann to Beta with ann confirmed. deleteByProjectId is called,
+     * and ann's new membership points at the Beta team.
+     */
+    @Test
+    void feedbackSuccess_reimport_fullyReplacesMemberships() {
+        User ann = student("A001", "ann");
+        ServerOperation op = teamOp(new ParsedTeamRow(1, "Beta", "A001"));
+
+        Team beta = new Team(PROJECT_ID, "Beta", "/srv/courses/x/beta");
+        UUID betaId = UUID.randomUUID();
+        setIdViaReflection(beta, betaId);
+        when(teamRepository.findByProjectIdAndName(PROJECT_ID, "Beta")).thenReturn(Optional.of(beta));
+
+        StudentImportResultResponse response =
+                service.executeApproved(PROJECT_ID, op, List.of("ann"));
+
+        verify(teamMembershipRepository).deleteByProjectId(PROJECT_ID);
+
+        ArgumentCaptor<TeamMembership> captor = ArgumentCaptor.forClass(TeamMembership.class);
+        verify(teamMembershipRepository).save(captor.capture());
+        assertEquals(betaId, captor.getValue().getTeamId());
+        assertEquals(ann.getId(), captor.getValue().getStudentId());
+        assertEquals(1, response.created());
+    }
+}

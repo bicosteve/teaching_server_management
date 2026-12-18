@@ -24,9 +24,11 @@ import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationCourse;
 import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.model.ServerOperationType;
+import cz.fit.tsm.model.ServerOperationProject;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.repository.CourseRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
+import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.UserRepository;
 
@@ -37,20 +39,29 @@ public class ServerOperationService {
 
 	private final ServerOperationRepository serverOperationRepository;
 	private final ServerOperationCourseRepository serverOperationCourseRepository;
+	private final ServerOperationProjectRepository serverOperationProjectRepository;
 	private final CourseRepository courseRepository;
 	private final UserRepository userRepository;
 	private final StudentImportService studentImportService;
+	private final TeamImportService teamImportService;
+	private final TeamProvisioningView teamProvisioningView;
 
 	public ServerOperationService(ServerOperationRepository serverOperationRepository,
 			ServerOperationCourseRepository serverOperationCourseRepository,
+			ServerOperationProjectRepository serverOperationProjectRepository,
 			CourseRepository courseRepository,
 			UserRepository userRepository,
-			StudentImportService studentImportService) {
+			StudentImportService studentImportService,
+			TeamImportService teamImportService,
+			TeamProvisioningView teamProvisioningView) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
+		this.serverOperationProjectRepository = serverOperationProjectRepository;
 		this.courseRepository = courseRepository;
 		this.userRepository = userRepository;
 		this.studentImportService = studentImportService;
+		this.teamImportService = teamImportService;
+		this.teamProvisioningView = teamProvisioningView;
 	}
 
 	@Transactional(readOnly = true)
@@ -135,6 +146,23 @@ public class ServerOperationService {
 					syncLinkedCourseStatus(operationId, CourseStatus.FAILED);
 				}
 			}
+			else if (operation.getType() == ServerOperationType.IMPORT_TEAMS) {
+				try {
+					UUID projectId = serverOperationProjectRepository.findByOperationId(operationId)
+							.map(ServerOperationProject::getProjectId)
+							.orElseThrow(() -> new IllegalStateException(
+									"IMPORT_TEAMS operation " + operationId + " has no linked project"));
+					// Same null-means-nobody coercion as IMPORT_STUDENTS: on the feedback path a
+					// missing provisionedLogins must import NOBODY, not everybody.
+					List<String> effectiveLogins = provisionedLogins != null ? provisionedLogins : List.of();
+					teamImportService.executeApproved(projectId, operation, effectiveLogins);
+					operation.markCompleted(result);
+				}
+				catch (RuntimeException ex) {
+					log.error("reportExecutionFeedback: team import execution failed for op={}: {}", operationId, ex.toString());
+					operation.markFailed("Import execution failed: " + ex.getMessage());
+				}
+			}
 			else {
 				operation.markCompleted(result);
 				applySuccessfulExecution(operation);
@@ -217,13 +245,15 @@ public class ServerOperationService {
 				.collect(Collectors.toMap(User::getId, Function.identity()));
 		Map<UUID, String> courseNames = loadLinkedCourseNames(operations);
 		Map<UUID, String> courseAcademicYears = loadLinkedCourseAcademicYears(operations);
+		Map<UUID, Map<String, Object>> teamProvisioning = loadTeamProvisioning(operations);
 		return operations.stream()
 				.map(op -> ServerOperationResponse.from(
 						op,
 						displayName(users.get(op.getRequestedBy())),
 						displayName(users.get(op.getApprovedBy())),
 						courseNames.get(op.getId()),
-						courseAcademicYears.get(op.getId())))
+						courseAcademicYears.get(op.getId()),
+						teamProvisioning.get(op.getId())))
 				.toList();
 	}
 
@@ -309,6 +339,40 @@ public class ServerOperationService {
 						ServerOperationCourse::getOperationId,
 						link -> courses.get(link.getCourseId()).getAcademicYear(),
 						(left, right) -> left));
+	}
+
+	/**
+	 * Resolves the per-operation teams provisioning block for every IMPORT_TEAMS
+	 * op, LIVE from the DB (never persisted). Non-team ops are absent from the map
+	 * (so {@code from(...)} receives null for them). The block links each op to its
+	 * project via {@link ServerOperationProjectRepository} and delegates the
+	 * PII-free resolution to {@link TeamProvisioningView}.
+	 */
+	private Map<UUID, Map<String, Object>> loadTeamProvisioning(Collection<ServerOperation> operations) {
+		List<ServerOperation> teamOps = operations.stream()
+				.filter(op -> op.getType() == ServerOperationType.IMPORT_TEAMS)
+				.toList();
+		if (teamOps.isEmpty()) {
+			return Map.of();
+		}
+		Map<UUID, UUID> projectByOperation = serverOperationProjectRepository
+				.findAllByOperationIdIn(teamOps.stream().map(ServerOperation::getId).toList()).stream()
+				.collect(Collectors.toMap(
+						ServerOperationProject::getOperationId,
+						ServerOperationProject::getProjectId,
+						(left, right) -> left));
+		Map<UUID, Map<String, Object>> result = new java.util.LinkedHashMap<>();
+		for (ServerOperation op : teamOps) {
+			UUID projectId = projectByOperation.get(op.getId());
+			if (projectId == null) {
+				continue;
+			}
+			Map<String, Object> block = teamProvisioningView.build(op.getPayload(), projectId);
+			if (block != null) {
+				result.put(op.getId(), block);
+			}
+		}
+		return result;
 	}
 
 	private static Set<UUID> userIds(Collection<ServerOperation> operations) {

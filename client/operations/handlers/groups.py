@@ -52,6 +52,37 @@ def course_group_name(name: str, academic_year: str) -> str:
 	return candidate
 
 
+def team_group_name(course_name: str, academic_year: str, team_name: str) -> str:
+	"""Derive a per-team Linux group name (``c-<course-slug>-<team-slug>``).
+
+	The team slug must survive so that two teams in the same course stay
+	distinguishable: reserve the prefix + separator + full team slug first,
+	then fill the remaining budget with the course slug (truncated as needed,
+	trailing ``-`` trimmed). The academic-year slug is omitted — the design's
+	canonical shape keeps the result inside ``LINUX_GROUP_NAME_MAX_LEN``.
+	"""
+	team = slugify(team_name)
+	if not team:
+		raise ValueError("Cannot derive group name from empty team name")
+
+	course = slugify(course_name)
+	if not course:
+		raise ValueError("Cannot derive group name from empty course name")
+
+	team_suffix = f"-{team}"
+	budget = LINUX_GROUP_NAME_MAX_LEN - len(COURSE_GROUP_DIGIT_PREFIX) - len(team_suffix)
+	if budget < 1:
+		raise ValueError(f"Team slug too long for a Linux group name: {team}")
+
+	course = course[:budget].rstrip("-")
+	if not course:
+		raise ValueError("Cannot derive group name from empty course name")
+
+	candidate = f"{COURSE_GROUP_DIGIT_PREFIX}{course}{team_suffix}"
+	validate_group_name(candidate)
+	return candidate
+
+
 class LinuxGroupManager:
 	"""Create, rename, and delete local Linux groups."""
 

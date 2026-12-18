@@ -11,6 +11,7 @@ from operations.handlers.courses import (
 from operations.handlers.files import CourseDirectoryManager
 from operations.handlers.groups import LinuxGroupManager
 from operations.handlers.students import StudentImportHandler
+from operations.handlers.teams import TeamImportHandler
 
 
 class OperationDispatcher:
@@ -27,6 +28,7 @@ class OperationDispatcher:
 			"UPDATE_COURSE": UpdateCourseHandler(groups, files),
 			"DELETE_COURSE": DeleteCourseHandler(groups, files),
 			"IMPORT_STUDENTS": StudentImportHandler(),
+			"IMPORT_TEAMS": TeamImportHandler(),
 		}
 
 	def execute(self, operation: dict[str, Any], *, sudo_password: str) -> dict:

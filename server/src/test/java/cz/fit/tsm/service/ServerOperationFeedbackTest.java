@@ -35,6 +35,7 @@ import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.model.ServerOperationType;
 import cz.fit.tsm.repository.CourseRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
+import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.UserRepository;
 import cz.fit.tsm.service.csv.ParsedStudentCsv;
@@ -53,25 +54,34 @@ class ServerOperationFeedbackTest {
 
 	private ServerOperationRepository serverOperationRepository;
 	private ServerOperationCourseRepository serverOperationCourseRepository;
+	private ServerOperationProjectRepository serverOperationProjectRepository;
 	private CourseRepository courseRepository;
 	private UserRepository userRepository;
 	private StudentImportService studentImportService;
+	private TeamImportService teamImportService;
+	private TeamProvisioningView teamProvisioningView;
 	private ServerOperationService service;
 
 	@BeforeEach
 	void setUp() {
 		serverOperationRepository = Mockito.mock(ServerOperationRepository.class);
 		serverOperationCourseRepository = Mockito.mock(ServerOperationCourseRepository.class);
+		serverOperationProjectRepository = Mockito.mock(ServerOperationProjectRepository.class);
 		courseRepository = Mockito.mock(CourseRepository.class);
 		userRepository = Mockito.mock(UserRepository.class);
 		studentImportService = Mockito.mock(StudentImportService.class);
+		teamImportService = Mockito.mock(TeamImportService.class);
+		teamProvisioningView = Mockito.mock(TeamProvisioningView.class);
 
 		service = new ServerOperationService(
 			serverOperationRepository,
 			serverOperationCourseRepository,
+			serverOperationProjectRepository,
 			courseRepository,
 			userRepository,
-			studentImportService);
+			studentImportService,
+			teamImportService,
+			teamProvisioningView);
 	}
 
 	private ServerOperation approvedCreateCourseOp() {

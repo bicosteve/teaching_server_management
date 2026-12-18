@@ -1,0 +1,224 @@
+package cz.fit.tsm.service;
+
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import cz.fit.tsm.dto.ImportOutcome;
+import cz.fit.tsm.dto.StudentImportResultResponse;
+import cz.fit.tsm.dto.StudentImportRowOutcome;
+import cz.fit.tsm.model.Project;
+import cz.fit.tsm.model.ServerOperation;
+import cz.fit.tsm.model.ServerOperationProject;
+import cz.fit.tsm.model.ServerOperationStatus;
+import cz.fit.tsm.model.ServerOperationType;
+import cz.fit.tsm.model.Team;
+import cz.fit.tsm.model.TeamMembership;
+import cz.fit.tsm.model.User;
+import cz.fit.tsm.repository.CourseRepository;
+import cz.fit.tsm.repository.ProjectRepository;
+import cz.fit.tsm.repository.ServerOperationProjectRepository;
+import cz.fit.tsm.repository.ServerOperationRepository;
+import cz.fit.tsm.repository.TeamMembershipRepository;
+import cz.fit.tsm.repository.TeamRepository;
+import cz.fit.tsm.repository.UserRepository;
+import cz.fit.tsm.service.csv.ParsedTeamCsv;
+import cz.fit.tsm.service.csv.ParsedTeamRow;
+import cz.fit.tsm.service.csv.RowError;
+import cz.fit.tsm.service.csv.TeamCsvParser;
+
+/**
+ * Orchestrates a team-assignment CSV import for a team-project (F7).
+ *
+ * <p>This is the <b>upload</b> stage only: it verifies the project's course
+ * belongs to the teacher, parses and validates the file, and enqueues a PENDING
+ * {@code IMPORT_TEAMS} operation whose payload holds the validated rows and
+ * parse errors. <b>No Team or TeamMembership rows are created</b> — the teams
+ * (and their Linux groups) are created only when the client reports a successful
+ * apply after an admin approves (Task 8). The teacher sees a preview.
+ *
+ * <p>Mirrors the shape of {@link StudentImportService#requestImport}, but links
+ * a project rather than a course and uses {@link TeamCsvParser} /
+ * {@link TeamImportPayload}.
+ */
+@Service
+public class TeamImportService {
+
+	private static final Logger log = LoggerFactory.getLogger(TeamImportService.class);
+
+	private final ProjectRepository projectRepository;
+	private final CourseRepository courseRepository;
+	private final TeamCsvParser parser;
+	private final ServerOperationRepository operationRepository;
+	private final ServerOperationProjectRepository operationProjectRepository;
+	private final UserRepository userRepository;
+	private final TeamRepository teamRepository;
+	private final TeamMembershipRepository teamMembershipRepository;
+
+	public TeamImportService(ProjectRepository projectRepository, CourseRepository courseRepository,
+			TeamCsvParser parser, ServerOperationRepository operationRepository,
+			ServerOperationProjectRepository operationProjectRepository,
+			UserRepository userRepository, TeamRepository teamRepository,
+			TeamMembershipRepository teamMembershipRepository) {
+		this.projectRepository = projectRepository;
+		this.courseRepository = courseRepository;
+		this.parser = parser;
+		this.operationRepository = operationRepository;
+		this.operationProjectRepository = operationProjectRepository;
+		this.userRepository = userRepository;
+		this.teamRepository = teamRepository;
+		this.teamMembershipRepository = teamMembershipRepository;
+	}
+
+	/**
+	 * Validates an uploaded team CSV and enqueues a PENDING IMPORT_TEAMS operation
+	 * for admin approval, linked to the project. Creates no Team/TeamMembership
+	 * rows. Returns a preview: the valid rows as {@code PENDING} and any parse
+	 * errors as {@code ERROR}.
+	 *
+	 * @throws ResponseStatusException 404 if the project does not exist or its
+	 *                                 course is not owned by this teacher.
+	 */
+	@Transactional
+	public StudentImportResultResponse requestImport(UUID projectId, UUID teacherId, InputStream csv) {
+		Project project = projectRepository.findById(projectId)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project not found"));
+		courseRepository.findByIdAndTeacherId(project.getCourseId(), teacherId)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project not found"));
+
+		ParsedTeamCsv parsed = parser.parse(csv);
+
+		ServerOperation operation = new ServerOperation(
+				ServerOperationType.IMPORT_TEAMS,
+				TeamImportPayload.encode(parsed),
+				ServerOperationStatus.PENDING,
+				teacherId);
+		ServerOperation saved = operationRepository.save(operation);
+		operationProjectRepository.save(new ServerOperationProject(saved.getId(), projectId));
+		log.info("requestImport: enqueued IMPORT_TEAMS op={} project={} teacher={} validRows={} errors={}",
+				saved.getId(), projectId, teacherId, parsed.validRows().size(), parsed.errors().size());
+
+		return previewResponse(parsed);
+	}
+
+	/**
+	 * Executes an approved IMPORT_TEAMS operation on client-reported success:
+	 * rebuilds the app-side {@code Team}/{@code TeamMembership} rows for the
+	 * project, but ONLY for the logins the client confirms it provisioned.
+	 *
+	 * <p>Full-replace re-import: the project's existing memberships are deleted
+	 * at the start, then rebuilt from the confirmed rows — so a student moved
+	 * from team A to B ends up only in B. The {@code Team} rows (and their Linux
+	 * groups, which the client appends to) are left intact.
+	 *
+	 * <p>For each decoded row: the student is resolved by {@code admission_number}
+	 * and, if the client did NOT provision that student's login, the row is an
+	 * ERROR ({@code f7.teamImport.row.notProvisioned}) and no membership is
+	 * created. Otherwise the team is created-or-fetched and a membership is
+	 * inserted (idempotent per student). The team's {@code storage_path} is a
+	 * derived NOT-NULL placeholder — no directory is created here.
+	 *
+	 * <p>Runs in its OWN transaction ({@code REQUIRES_NEW}), mirroring
+	 * {@link StudentImportService#executeApproved}, so an execution failure here
+	 * does not mark the feedback transaction rollback-only.
+	 */
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
+	public StudentImportResultResponse executeApproved(UUID projectId, ServerOperation operation,
+			Collection<String> provisionedLogins) {
+		Project project = projectRepository.findById(projectId)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project not found"));
+
+		// Full-replace re-import: drop existing app-side memberships for the
+		// project, then rebuild from the client-confirmed rows below.
+		teamMembershipRepository.deleteByProjectId(projectId);
+
+		List<ParsedTeamRow> rows = TeamImportPayload.decodeRows(operation.getPayload());
+		List<RowError> parseErrors = TeamImportPayload.decodeErrors(operation.getPayload());
+
+		List<StudentImportRowOutcome> outcomes = new ArrayList<>();
+		for (RowError error : parseErrors) {
+			outcomes.add(new StudentImportRowOutcome(error.rowNumber(), ImportOutcome.ERROR,
+					error.messageKey(), null));
+		}
+
+		Set<UUID> createdFor = new HashSet<>();
+		for (ParsedTeamRow row : rows) {
+			Optional<User> maybeUser = userRepository.findByAdmissionNumber(row.admissionNumber());
+			if (maybeUser.isEmpty()) {
+				// An unknown user was never provisioned by the client — same gate.
+				outcomes.add(new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.ERROR,
+						"f7.teamImport.row.notProvisioned", row.admissionNumber()));
+				continue;
+			}
+			User user = maybeUser.get();
+			if (provisionedLogins == null || !provisionedLogins.contains(user.getUsername())) {
+				log.info("executeApproved: skipping row {} (login={}) — not in provisionedLogins",
+						row.rowNumber(), user.getUsername());
+				outcomes.add(new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.ERROR,
+						"f7.teamImport.row.notProvisioned", user.getUsername()));
+				continue;
+			}
+			if (!createdFor.add(user.getId())) {
+				// Idempotent within this batch: a student joins exactly one team.
+				continue;
+			}
+			Team team = teamRepository.findByProjectIdAndName(projectId, row.teamName())
+					.orElseGet(() -> teamRepository.save(
+							new Team(projectId, row.teamName(), storagePath(project, row.teamName()))));
+			if (!teamMembershipRepository.existsByProjectIdAndStudentId(projectId, user.getId())) {
+				teamMembershipRepository.save(new TeamMembership(team.getId(), user.getId(), projectId));
+			}
+			outcomes.add(new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.CREATED,
+					"f7.teamImport.row.created", user.getUsername()));
+		}
+
+		outcomes.sort(Comparator.comparingInt(StudentImportRowOutcome::rowNumber));
+		log.info("executeApproved: project={} op={} memberships={} total={}",
+				projectId, operation.getId(), createdFor.size(), outcomes.size());
+		return StudentImportResultResponse.from(outcomes);
+	}
+
+	/**
+	 * Derived NOT-NULL placeholder for a team's {@code storage_path} column. This
+	 * is only a path LABEL for the DB row — no directory is created here. The
+	 * slug is a small deterministic server-side label, not the Linux group name.
+	 */
+	private static String storagePath(Project project, String teamName) {
+		return "/srv/courses/" + project.getCourseId() + "/" + project.getId() + "/" + slug(teamName);
+	}
+
+	private static String slug(String value) {
+		if (value == null) {
+			return "";
+		}
+		String slug = value.toLowerCase().replaceAll("[^a-z0-9]+", "-");
+		return slug.replaceAll("(^-+)|(-+$)", "");
+	}
+
+	private static StudentImportResultResponse previewResponse(ParsedTeamCsv parsed) {
+		List<StudentImportRowOutcome> rows = new ArrayList<>();
+		for (RowError error : parsed.errors()) {
+			rows.add(new StudentImportRowOutcome(error.rowNumber(), ImportOutcome.ERROR, error.messageKey(), null));
+		}
+		for (ParsedTeamRow row : parsed.validRows()) {
+			rows.add(new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.PENDING,
+					"f7.teamImport.row.pending", row.admissionNumber()));
+		}
+		rows.sort(Comparator.comparingInt(StudentImportRowOutcome::rowNumber));
+		return StudentImportResultResponse.from(rows);
+	}
+}
