@@ -183,6 +183,7 @@ class StudentImportApprovalTest {
 		TeamProvisioningView teamProvisioningView = Mockito.mock(TeamProvisioningView.class);
 	StudentDeletionView studentDeletionView = Mockito.mock(StudentDeletionView.class);
 		FolderProvisioningView folderProvisioningView = Mockito.mock(FolderProvisioningView.class);
+		SubmissionScanView submissionScanView = Mockito.mock(SubmissionScanView.class);
 		EnrollmentRepository enrollmentRepo = Mockito.mock(EnrollmentRepository.class);
 
 		UUID opId = UUID.randomUUID();
@@ -197,7 +198,7 @@ class StudentImportApprovalTest {
 
 		ServerOperationService svc = new ServerOperationService(
 				opRepo, opCourseRepo, opProjectRepo, courseRepo, userRepo, importService, teamImportService,
-				teamProvisioningView, studentDeletionView, folderProvisioningView, enrollmentRepo);
+				teamProvisioningView, studentDeletionView, folderProvisioningView, submissionScanView, enrollmentRepo);
 
 		svc.approve(opId, adminId);
 

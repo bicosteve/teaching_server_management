@@ -49,6 +49,7 @@ public class ServerOperationService {
 	private final TeamProvisioningView teamProvisioningView;
 	private final StudentDeletionView studentDeletionView;
 	private final FolderProvisioningView folderProvisioningView;
+	private final SubmissionScanView submissionScanView;
 	private final EnrollmentRepository enrollmentRepository;
 
 	public ServerOperationService(ServerOperationRepository serverOperationRepository,
@@ -61,6 +62,7 @@ public class ServerOperationService {
 			TeamProvisioningView teamProvisioningView,
 			StudentDeletionView studentDeletionView,
 			FolderProvisioningView folderProvisioningView,
+			SubmissionScanView submissionScanView,
 			EnrollmentRepository enrollmentRepository) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
@@ -72,6 +74,7 @@ public class ServerOperationService {
 		this.teamProvisioningView = teamProvisioningView;
 		this.studentDeletionView = studentDeletionView;
 		this.folderProvisioningView = folderProvisioningView;
+		this.submissionScanView = submissionScanView;
 		this.enrollmentRepository = enrollmentRepository;
 	}
 
@@ -121,7 +124,7 @@ public class ServerOperationService {
 		// PROVISION_FOLDERS links its course DIRECTLY but must never own course
 		// status (folders are a pure client side-effect). The other course-linked
 		// ops drive the course lifecycle, so only they sync here.
-		if (operation.getType() != ServerOperationType.PROVISION_FOLDERS) {
+		if (ownsCourseStatus(operation.getType())) {
 			syncLinkedCourseStatus(operationId, CourseStatus.APPROVED);
 		}
 		log.info("approve: op={} admin={} type={}", operationId, adminId, operation.getType());
@@ -133,11 +136,22 @@ public class ServerOperationService {
 		assertPending(operation);
 		operation.markRejected();
 		serverOperationRepository.save(operation);
-		// See approve(): folder provisioning never mutates the linked course.
-		if (operation.getType() != ServerOperationType.PROVISION_FOLDERS) {
+		// See approve(): folder provisioning / submission scan never mutate the linked course.
+		if (ownsCourseStatus(operation.getType())) {
 			syncLinkedCourseStatus(operationId, CourseStatus.REJECTED);
 		}
 		log.info("reject: op={} admin={}", operationId, adminId);
+	}
+
+	/**
+	 * Whether an op's approve/reject drives its linked course's lifecycle status.
+	 * PROVISION_FOLDERS and SCAN_SUBMISSIONS link a course DIRECTLY but are pure
+	 * client side-effects (folder creation / read-only scan), so they must never
+	 * own course status.
+	 */
+	private static boolean ownsCourseStatus(ServerOperationType type) {
+		return type != ServerOperationType.PROVISION_FOLDERS
+				&& type != ServerOperationType.SCAN_SUBMISSIONS;
 	}
 
 	@Transactional
@@ -333,6 +347,7 @@ public class ServerOperationService {
 		Map<UUID, Map<String, Object>> teamProvisioning = loadTeamProvisioning(operations);
 		Map<UUID, Map<String, Object>> deletionProvisioning = loadDeletionProvisioning(operations);
 		Map<UUID, Map<String, Object>> folderProvisioning = loadFolderProvisioning(operations);
+		Map<UUID, Map<String, Object>> submissionScan = loadSubmissionScan(operations);
 		return operations.stream()
 				.map(op -> ServerOperationResponse.from(
 						op,
@@ -342,7 +357,8 @@ public class ServerOperationService {
 						courseAcademicYears.get(op.getId()),
 						teamProvisioning.get(op.getId()),
 						deletionProvisioning.get(op.getId()),
-						folderProvisioning.get(op.getId())))
+						folderProvisioning.get(op.getId()),
+						submissionScan.get(op.getId())))
 				.toList();
 	}
 
@@ -506,6 +522,38 @@ public class ServerOperationService {
 				continue;
 			}
 			Map<String, Object> block = folderProvisioningView.build(courseId);
+			if (block != null) {
+				result.put(op.getId(), block);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Resolves the SCAN_SUBMISSIONS scan block per operation LIVE from the DB
+	 * (course-linked), delegating the PII-free, id-carrying resolution to
+	 * {@link SubmissionScanView}. Mirrors {@link #loadFolderProvisioning}.
+	 */
+	private Map<UUID, Map<String, Object>> loadSubmissionScan(Collection<ServerOperation> operations) {
+		List<ServerOperation> scanOps = operations.stream()
+				.filter(op -> op.getType() == ServerOperationType.SCAN_SUBMISSIONS)
+				.toList();
+		if (scanOps.isEmpty()) {
+			return Map.of();
+		}
+		Map<UUID, UUID> courseByOperation = serverOperationCourseRepository
+				.findAllByOperationIdIn(scanOps.stream().map(ServerOperation::getId).toList()).stream()
+				.collect(Collectors.toMap(
+						ServerOperationCourse::getOperationId,
+						ServerOperationCourse::getCourseId,
+						(left, right) -> left));
+		Map<UUID, Map<String, Object>> result = new java.util.LinkedHashMap<>();
+		for (ServerOperation op : scanOps) {
+			UUID courseId = courseByOperation.get(op.getId());
+			if (courseId == null) {
+				continue;
+			}
+			Map<String, Object> block = submissionScanView.build(courseId);
 			if (block != null) {
 				result.put(op.getId(), block);
 			}
