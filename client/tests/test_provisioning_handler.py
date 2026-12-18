@@ -215,6 +215,74 @@ def test_message_summarizes_created_and_skipped(handler):
     assert "ghost" in result["message"] or "skip" in result["message"].lower()
 
 
+def test_success_true_when_no_hard_errors(handler, assignment_params):
+    # A clean run (user exists, all shell ops succeed) reports success.
+    with (
+        patch(
+            "operations.handlers.provisioning.run_command",
+            return_value=Mock(returncode=0),
+        ),
+        patch("operations.handlers.provisioning.run_sudo"),
+    ):
+        result = handler.execute(assignment_params, sudo_password="pw")
+
+    assert result["success"] is True
+    assert result["errors"] == []
+
+
+def test_missing_user_skip_is_not_a_hard_error(handler):
+    # An intended skip (missing linux user) must NOT flip success to False —
+    # it lands in `failed`, keeping the op COMPLETED and idempotent re-runs safe.
+    params = {
+        "provisioning": {
+            "course_name": "PA1",
+            "academic_year": "2026/2027",
+            "assignments": [{"name": "Lab 1", "logins": ["ghost"]}],
+            "projects": [],
+        }
+    }
+
+    with (
+        patch(
+            "operations.handlers.provisioning.run_command",
+            return_value=Mock(returncode=2),  # getent passwd ghost → missing
+        ),
+        patch("operations.handlers.provisioning.run_sudo"),
+    ):
+        result = handler.execute(params, sudo_password="pw")
+
+    assert result["success"] is True
+    assert result["errors"] == []
+    assert any(f.get("login") == "ghost" for f in result["failed"])
+
+
+def test_hard_shell_failure_reports_success_false(handler, assignment_params):
+    # A genuine failure (e.g. EPERM/disk-full) during chown is a HARD error:
+    # it must flip success to False (→ server marks the op FAILED), distinct
+    # from an intended missing-user skip.
+    def run_sudo_side_effect(command, sudo_password):
+        if command[0].endswith("chown"):
+            raise ShellCommandError(command, 1, stderr="operation not permitted")
+        return Mock(returncode=0)
+
+    with (
+        patch(
+            "operations.handlers.provisioning.run_command",
+            return_value=Mock(returncode=0),  # user exists
+        ),
+        patch(
+            "operations.handlers.provisioning.run_sudo",
+            side_effect=run_sudo_side_effect,
+        ),
+    ):
+        result = handler.execute(assignment_params, sudo_password="pw")
+
+    assert result["success"] is False
+    assert any("chown" in e.get("error", "") for e in result["errors"])
+    # The hard error is NOT silently filed as an intended skip.
+    assert result["failed"] == []
+
+
 def test_dispatcher_registers_provision_folders():
     from operations.dispatcher import OperationDispatcher
 

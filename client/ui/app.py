@@ -164,12 +164,20 @@ class App:
 				failures.append(f"{label}: {detail}")
 				continue
 
+			# A handler may report partial success via an explicit `success`
+			# flag (e.g. PROVISION_FOLDERS flips to False on hard mkdir/chown
+			# failures while still forwarding the folders it did provision).
+			# Default True preserves the contract for handlers without the flag.
+			handler_ok = result.get("success", True)
 			feedback_error = self.try_report_feedback(
-				client, op_id, success=True, execution_result=success_result(result),
+				client, op_id, success=handler_ok, execution_result=success_result(result),
 				provisioned_logins=result.get('provisioned_logins'),
 			)
 			if feedback_error:
 				failures.append(f"{label}: local ok, feedback failed: {feedback_error}")
+				continue
+			if not handler_ok:
+				failures.append(f"{label}: {success_result(result)}")
 				continue
 
 			ok += 1

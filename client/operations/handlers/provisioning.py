@@ -99,7 +99,13 @@ class ProvisionFoldersHandler(OperationHandler):
 		academic_year = provisioning["academic_year"]
 
 		provisioned_logins: list[str] = []
+		# `failed` holds INTENDED skips (missing linux user/group) — these keep
+		# the op COMPLETED and idempotent re-runs safe. `errors` holds HARD
+		# failures (mkdir/chown/chmod raised: EPERM, disk full, ...) which must
+		# flip the op to FAILED so a genuinely broken run isn't reported as
+		# success.
 		failed: list[dict[str, str]] = []
+		errors: list[dict[str, str]] = []
 		created = 0
 
 		for assignment in provisioning.get("assignments", []):
@@ -128,7 +134,7 @@ class ProvisionFoldersHandler(OperationHandler):
 				except SudoAuthenticationError:
 					raise
 				except (ShellCommandError, ValueError) as exc:
-					failed.append({"login": login, "error": str(exc)})
+					errors.append({"login": login, "error": str(exc)})
 					continue
 				created += 1
 				if login not in provisioned_logins:
@@ -141,7 +147,7 @@ class ProvisionFoldersHandler(OperationHandler):
 				try:
 					group = team_group_name(course_name, academic_year, team_name)
 				except ValueError as exc:
-					failed.append({"team": team_name, "error": str(exc)})
+					errors.append({"team": team_name, "error": str(exc)})
 					continue
 				if not self._group_exists(group):
 					failed.append(
@@ -165,17 +171,19 @@ class ProvisionFoldersHandler(OperationHandler):
 				except SudoAuthenticationError:
 					raise
 				except (ShellCommandError, ValueError) as exc:
-					failed.append({"team": team_name, "error": str(exc)})
+					errors.append({"team": team_name, "error": str(exc)})
 					continue
 				for login in team.get("logins", []):
 					if login not in provisioned_logins:
 						provisioned_logins.append(login)
 
-		message = self._summary(created, failed)
+		message = self._summary(created, failed, errors)
 		return {
 			"operation": "PROVISION_FOLDERS",
+			"success": not errors,
 			"provisioned_logins": provisioned_logins,
 			"failed": failed,
+			"errors": errors,
 			"message": message,
 		}
 
@@ -194,9 +202,16 @@ class ProvisionFoldersHandler(OperationHandler):
 		)
 
 	@staticmethod
-	def _summary(created: int, failed: list[dict[str, str]]) -> str:
+	def _summary(
+		created: int,
+		failed: list[dict[str, str]],
+		errors: list[dict[str, str]],
+	) -> str:
 		parts = [f"{created} folder(s) created"]
 		if failed:
 			details = "; ".join(f.get("error", "") for f in failed)
 			parts.append(f"{len(failed)} skipped: {details}")
+		if errors:
+			details = "; ".join(e.get("error", "") for e in errors)
+			parts.append(f"{len(errors)} failed: {details}")
 		return ". ".join(parts)
