@@ -88,7 +88,8 @@ class StudentDeletionFeedbackTest {
 			submissionScanView,
 			enrollmentRepository,
 			null,
-			null);
+			null,
+			Mockito.mock(AuditService.class));
 	}
 
 	private static void setIdViaReflection(Object target, UUID id) {

@@ -56,6 +56,7 @@ public class ServerOperationService {
 	private final EnrollmentRepository enrollmentRepository;
 	private final ServerOperationTeamRepository serverOperationTeamRepository;
 	private final FirewallRulesRepository firewallRulesRepository;
+	private final AuditService auditService;
 
 	public ServerOperationService(ServerOperationRepository serverOperationRepository,
 			ServerOperationCourseRepository serverOperationCourseRepository,
@@ -70,7 +71,8 @@ public class ServerOperationService {
 			SubmissionScanView submissionScanView,
 			EnrollmentRepository enrollmentRepository,
 			ServerOperationTeamRepository serverOperationTeamRepository,
-			FirewallRulesRepository firewallRulesRepository) {
+			FirewallRulesRepository firewallRulesRepository,
+			AuditService auditService) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
 		this.serverOperationProjectRepository = serverOperationProjectRepository;
@@ -85,6 +87,7 @@ public class ServerOperationService {
 		this.enrollmentRepository = enrollmentRepository;
 		this.serverOperationTeamRepository = serverOperationTeamRepository;
 		this.firewallRulesRepository = firewallRulesRepository;
+		this.auditService = auditService;
 	}
 
 	@Transactional(readOnly = true)
@@ -136,6 +139,7 @@ public class ServerOperationService {
 		if (ownsCourseStatus(operation.getType())) {
 			syncLinkedCourseStatus(operationId, CourseStatus.APPROVED);
 		}
+		auditService.record(adminId, auditAction("GENERATED", operation));
 		log.info("approve: op={} admin={} type={}", operationId, adminId, operation.getType());
 	}
 
@@ -626,5 +630,10 @@ public class ServerOperationService {
 
 	private static String displayName(User user) {
 		return user == null ? null : user.getFirstName() + " " + user.getLastName();
+	}
+
+	/** Builds an audit action string, e.g. {@code GENERATED CREATE_COURSE (op 1a2b3c4d)}. */
+	private static String auditAction(String verb, ServerOperation op) {
+		return verb + " " + op.getType().name() + " (op " + op.getId().toString().substring(0, 8) + ")";
 	}
 }

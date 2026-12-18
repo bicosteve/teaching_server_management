@@ -96,7 +96,8 @@ class ServerOperationFeedbackTest {
 			submissionScanView,
 			enrollmentRepository,
 			null,
-			null);
+			null,
+			Mockito.mock(AuditService.class));
 	}
 
 	private ServerOperation approvedCreateCourseOp() {

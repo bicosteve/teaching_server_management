@@ -57,7 +57,8 @@ class FirewallFeedbackTest {
 				Mockito.mock(SubmissionScanView.class),
 				Mockito.mock(EnrollmentRepository.class),
 				serverOperationTeamRepository,
-				firewallRulesRepository);
+				firewallRulesRepository,
+				Mockito.mock(AuditService.class));
 	}
 
 	private ServerOperation approvedFirewallOp(Instant createdAt) {
