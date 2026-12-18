@@ -18,6 +18,10 @@
 		action="#{teacherNavBean.showCourseProjects}" update="appNav appContent" process="@this"
 		rendered="#{teacherNavBean.courseContext}"
 		styleClass="w-full justify-content-start #{teacherNavBean.projectsActive ? '' : 'ui-button-outlined'}"/>
+	<p:commandButton value="#{msg['nav.manageAssignments']}" icon="pi pi-file-edit"
+		action="#{teacherNavBean.showCourseAssignments}" update="appNav appContent" process="@this"
+		rendered="#{teacherNavBean.courseContext}"
+		styleClass="w-full justify-content-start #{teacherNavBean.assignmentsActive ? '' : 'ui-button-outlined'}"/>
 	<p:commandButton value="#{msg['nav.manageStudents']}" icon="pi pi-users"
 		action="#{teacherNavBean.showCourseStudents}" update="appNav appContent" process="@this"
 		rendered="#{teacherNavBean.courseContext}"

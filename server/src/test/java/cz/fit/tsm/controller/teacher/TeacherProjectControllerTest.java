@@ -4,13 +4,16 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -18,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -26,6 +30,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import cz.fit.tsm.dto.ImportOutcome;
 import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.StudentImportRowOutcome;
+import cz.fit.tsm.model.Project;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
@@ -113,6 +118,37 @@ class TeacherProjectControllerTest {
 		mockMvc.perform(multipart("/api/teacher/projects/{projectId}/teams/import", projectId).file(file)
 				.with(user(principal(UserRole.STUDENT))))
 				.andExpect(status().isForbidden());
+	}
+
+	@Test
+	void createProject_withDeadline_delegatesAndReturns() throws Exception {
+		UUID courseId = UUID.randomUUID();
+		Instant deadline = Instant.parse("2026-12-31T23:59:00Z");
+		Project project = new Project(courseId, "P1", "TEAM", deadline);
+		when(projectService.createTeamProject(eq(courseId), any(), eq("P1"), any(Instant.class)))
+				.thenReturn(project);
+
+		mockMvc.perform(post("/api/teacher/courses/{courseId}/projects", courseId)
+				.with(user(principal(UserRole.TEACHER)))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"name\":\"P1\",\"deadline\":\"2026-12-31T23:59:00Z\"}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.name").value("P1"));
+
+		verify(projectService).createTeamProject(eq(courseId), any(), eq("P1"), any(Instant.class));
+	}
+
+	@Test
+	void createProject_missingDeadline_returns400() throws Exception {
+		UUID courseId = UUID.randomUUID();
+
+		mockMvc.perform(post("/api/teacher/courses/{courseId}/projects", courseId)
+				.with(user(principal(UserRole.TEACHER)))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"name\":\"P1\"}"))
+				.andExpect(status().isBadRequest());
+
+		verify(projectService, never()).createTeamProject(any(), any(), any(), any());
 	}
 
 	/** Builds a real {@link UserPrincipal} with the given role for the request. */

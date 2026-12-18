@@ -67,7 +67,7 @@ class TeamImportServiceTest {
 		userRepository = Mockito.mock(UserRepository.class);
 
 		when(projectRepository.findById(PROJECT_ID))
-				.thenReturn(Optional.of(new Project(COURSE_ID, "Semestral project", "TEAM")));
+				.thenReturn(Optional.of(new Project(COURSE_ID, "Semestral project", "TEAM", java.time.Instant.now())));
 		when(courseRepository.findByIdAndTeacherId(COURSE_ID, TEACHER_ID))
 				.thenReturn(Optional.of(new Course(TEACHER_ID, "OS", null, "2026", null)));
 		when(operationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));

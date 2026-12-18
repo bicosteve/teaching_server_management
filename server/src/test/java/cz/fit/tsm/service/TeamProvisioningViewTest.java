@@ -53,7 +53,7 @@ class TeamProvisioningViewTest {
 
         Course course = new Course(UUID.randomUUID(), "OS", null, "2026", null);
         setId(course, COURSE_ID);
-        Project project = new Project(COURSE_ID, "Semestral project", "TEAM");
+        Project project = new Project(COURSE_ID, "Semestral project", "TEAM", java.time.Instant.now());
         when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(project));
         when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
 

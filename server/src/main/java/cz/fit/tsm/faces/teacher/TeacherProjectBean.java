@@ -3,6 +3,8 @@ package cz.fit.tsm.faces.teacher;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Serializable;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 
 import org.primefaces.event.FileUploadEvent;
@@ -50,6 +52,7 @@ public class TeacherProjectBean implements Serializable {
 	private final TeacherCourseBean courseBean;
 
 	private String newProjectName;
+	private LocalDateTime newProjectDeadline;
 	private ProjectResponse selectedProject;
 	private StudentImportResultResponse result;
 
@@ -79,9 +82,15 @@ public class TeacherProjectBean implements Serializable {
 			Messages.errorKey("teacher.project.nameRequired");
 			return;
 		}
+		if (newProjectDeadline == null) {
+			Messages.errorKey("teacher.project.deadlineRequired");
+			return;
+		}
 		try {
-			projectService.createTeamProject(course.id(), user.id(), newProjectName.trim());
+			projectService.createTeamProject(course.id(), user.id(), newProjectName.trim(),
+					newProjectDeadline.atZone(ZoneId.systemDefault()).toInstant());
 			newProjectName = null;
+			newProjectDeadline = null;
 			Messages.infoKey("teacher.project.created");
 		}
 		catch (ResponseStatusException ex) {
@@ -173,5 +182,13 @@ public class TeacherProjectBean implements Serializable {
 
 	public void setNewProjectName(String newProjectName) {
 		this.newProjectName = newProjectName;
+	}
+
+	public LocalDateTime getNewProjectDeadline() {
+		return newProjectDeadline;
+	}
+
+	public void setNewProjectDeadline(LocalDateTime newProjectDeadline) {
+		this.newProjectDeadline = newProjectDeadline;
 	}
 }

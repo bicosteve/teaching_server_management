@@ -1,5 +1,6 @@
 package cz.fit.tsm.service;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -42,11 +43,11 @@ public class ProjectService {
 	 *                                 owned by this teacher.
 	 */
 	@Transactional
-	public Project createTeamProject(UUID courseId, UUID teacherId, String name) {
+	public Project createTeamProject(UUID courseId, UUID teacherId, String name, Instant deadline) {
 		courseRepository.findByIdAndTeacherId(courseId, teacherId)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
 
-		Project saved = projectRepository.save(new Project(courseId, name, TYPE_TEAM));
+		Project saved = projectRepository.save(new Project(courseId, name, TYPE_TEAM, deadline));
 		log.info("createTeamProject: project={} course={} teacher={}", saved.getId(), courseId, teacherId);
 		return saved;
 	}

@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS projects (
 	name TEXT NOT NULL,
 	description TEXT,
 	type TEXT NOT NULL,
-	deadline TIMESTAMPTZ,
+	deadline TIMESTAMPTZ NOT NULL,
 	status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'SYNCED', 'FAILED'))
 );
 
@@ -68,14 +68,29 @@ CREATE TABLE IF NOT EXISTS team_members (
 ALTER TABLE team_members ADD COLUMN IF NOT EXISTS project_id UUID REFERENCES projects (id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_team_members_project_student ON team_members (project_id, student_id);
 
+CREATE TABLE IF NOT EXISTS assignments (
+	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+	course_id UUID NOT NULL REFERENCES courses (id),
+	name TEXT NOT NULL,
+	description TEXT,
+	deadline TIMESTAMPTZ NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS submissions (
 	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-	project_id UUID NOT NULL REFERENCES projects (id),
+	project_id UUID REFERENCES projects (id),
+	assignment_id UUID REFERENCES assignments (id),
 	student_id UUID REFERENCES users (id),
 	team_id UUID REFERENCES teams (id),
 	storage_path TEXT NOT NULL,
 	submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CHECK (student_id IS NOT NULL OR team_id IS NOT NULL)
+	CHECK (
+		(project_id IS NOT NULL AND team_id IS NOT NULL
+			AND assignment_id IS NULL AND student_id IS NULL)
+		OR
+		(assignment_id IS NOT NULL AND student_id IS NOT NULL
+			AND project_id IS NULL AND team_id IS NULL)
+	)
 );
 
 CREATE TABLE IF NOT EXISTS server_operations (
@@ -122,9 +137,11 @@ CREATE INDEX IF NOT EXISTS idx_enrollments_course_id ON enrollments (course_id);
 CREATE INDEX IF NOT EXISTS idx_enrollments_student_id ON enrollments (student_id);
 CREATE INDEX IF NOT EXISTS idx_course_assistants_assistant_id ON course_assistants (assistant_id);
 CREATE INDEX IF NOT EXISTS idx_projects_course_id ON projects (course_id);
+CREATE INDEX IF NOT EXISTS idx_assignments_course_id ON assignments (course_id);
 CREATE INDEX IF NOT EXISTS idx_teams_project_id ON teams (project_id);
 CREATE INDEX IF NOT EXISTS idx_team_members_student_id ON team_members (student_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_project_id ON submissions (project_id);
+CREATE INDEX IF NOT EXISTS idx_submissions_assignment_id ON submissions (assignment_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_student_id ON submissions (student_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_team_id ON submissions (team_id);
 CREATE INDEX IF NOT EXISTS idx_server_operations_requested_by ON server_operations (requested_by);

@@ -24,6 +24,7 @@ public class TeacherNavBean implements Serializable {
 		REQUESTS("/teacher/fragments/requests.xhtml"),
 		COURSE_FORM("/teacher/fragments/course-form.xhtml"),
 		COURSE_PROJECTS("/teacher/fragments/course-projects.xhtml"),
+		COURSE_ASSIGNMENTS("/teacher/fragments/course-assignments.xhtml"),
 		COURSE_STUDENTS("/teacher/fragments/course-students.xhtml"),
 		COURSE_MANAGE("/teacher/fragments/course-manage.xhtml");
 
@@ -54,6 +55,7 @@ public class TeacherNavBean implements Serializable {
 	public boolean isCourseContext() {
 		return courses.getSelectedCourse() != null
 				&& (view == View.COURSE_PROJECTS
+						|| view == View.COURSE_ASSIGNMENTS
 						|| view == View.COURSE_STUDENTS
 						|| view == View.COURSE_MANAGE);
 	}
@@ -68,6 +70,10 @@ public class TeacherNavBean implements Serializable {
 
 	public boolean isProjectsActive() {
 		return view == View.COURSE_PROJECTS;
+	}
+
+	public boolean isAssignmentsActive() {
+		return view == View.COURSE_ASSIGNMENTS;
 	}
 
 	public boolean isStudentsActive() {
@@ -104,6 +110,12 @@ public class TeacherNavBean implements Serializable {
 	public void showCourseProjects() {
 		if (courses.getSelectedCourse() != null) {
 			view = View.COURSE_PROJECTS;
+		}
+	}
+
+	public void showCourseAssignments() {
+		if (courses.getSelectedCourse() != null) {
+			view = View.COURSE_ASSIGNMENTS;
 		}
 	}
 
