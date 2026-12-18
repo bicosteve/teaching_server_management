@@ -14,6 +14,7 @@ import cz.fit.tsm.dto.ServerOperationResponse;
 import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.faces.common.Messages;
+import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.service.ServerOperationService;
 import jakarta.inject.Named;
 
@@ -45,6 +46,11 @@ public class TeacherRequestsBean implements Serializable {
 
 	public void setSelected(ServerOperationResponse selected) {
 		this.selected = selected;
+	}
+
+	public boolean isReadOnly() {
+		UserResponse u = homeBean.getCurrentUser();
+		return u != null && u.role() == UserRole.TA;
 	}
 
 	public void onRowSelect(SelectEvent<ServerOperationResponse> event) {

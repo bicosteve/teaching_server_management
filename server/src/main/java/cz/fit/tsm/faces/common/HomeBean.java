@@ -37,6 +37,14 @@ public class HomeBean {
 		return null;
 	}
 
+	public UserPrincipal getCurrentPrincipal() {
+		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+		if (auth != null && auth.getPrincipal() instanceof UserPrincipal principal) {
+			return principal;
+		}
+		return null;
+	}
+
 	public String logout() {
 		log.info("logout: invalidating session");
 		SecurityContextHolder.clearContext();

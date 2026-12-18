@@ -23,6 +23,7 @@ import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.faces.common.Messages;
+import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.service.EnrollmentQueryService;
 import cz.fit.tsm.service.StudentImportService;
 import cz.fit.tsm.service.csv.CsvFormatException;
@@ -109,6 +110,11 @@ public class TeacherStudentBean implements Serializable {
 
 	public boolean isHasResult() {
 		return result != null;
+	}
+
+	public boolean isReadOnly() {
+		UserResponse u = homeBean.getCurrentUser();
+		return u != null && u.role() == UserRole.TA;
 	}
 
 	/** Localised one-line summary of the import counts for the view. */

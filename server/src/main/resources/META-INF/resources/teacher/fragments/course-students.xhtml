@@ -13,7 +13,8 @@
             <p:commandButton value="#{msg['f1.import.upload']}" icon="pi pi-upload"
                              styleClass="ui-button-sm"
                              process="@this" update="studentImportDialog"
-                             oncomplete="PF('studentImportDialogWv').show()"/>
+ oncomplete="PF('studentImportDialogWv').show()"
+ rendered="#{not teacherStudentBean.readOnly}"/>
         </div>
     </p:card>
 
@@ -29,7 +30,8 @@
                               allowTypes="/(\.|\/)(csv)$/" accept=".csv"
                               listener="#{teacherStudentBean.handleUpload}"
                               oncomplete="PF('studentImportDialogWv').hide()"
-                              update=":appShell:appContent"/>
+ update=":appShell:appContent"
+ rendered="#{not teacherStudentBean.readOnly}"/>
             </div>
         </h:form>
     </p:dialog>

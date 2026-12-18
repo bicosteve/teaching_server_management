@@ -1,5 +1,6 @@
 package cz.fit.tsm.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -17,4 +18,6 @@ public interface CourseRepository extends JpaRepository<Course, UUID> {
 	boolean existsByNameAndAcademicYear(String name, String academicYear);
 
 	boolean existsByNameAndAcademicYearAndIdNot(String name, String academicYear, UUID id);
+
+	List<Course> findByIdInAndArchivedAtIsNullOrderByNameAsc(Collection<UUID> ids);
 }

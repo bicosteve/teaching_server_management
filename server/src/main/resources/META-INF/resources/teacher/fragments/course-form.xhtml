@@ -32,7 +32,8 @@
 					value="#{teacherCourseBean.editMode ? msg['teacher.course.save'] : msg['teacher.course.submit']}"
 					icon="#{teacherCourseBean.editMode ? 'pi pi-check' : 'pi pi-plus'}"
 					action="#{teacherCourseBean.saveCourse}"
-					update=":appShell:appNav :appShell:appContent" process="@form"/>
+					update=":appShell:appNav :appShell:appContent" process="@form"
+					rendered="#{not teacherCourseBean.readOnly}"/>
 				<p:commandButton value="#{msg['teacher.course.cancel']}"
 					action="#{teacherCourseBean.cancelCourseForm}" icon="pi pi-times"
 					update=":appShell:appNav :appShell:appContent" process="@this" immediate="true"

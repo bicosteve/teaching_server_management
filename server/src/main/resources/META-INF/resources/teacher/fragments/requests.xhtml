@@ -44,13 +44,13 @@
 						action="#{teacherNavBean.showEditCourse(operation.id())}"
 						update=":appShell:appNav :appShell:appContent" process="@this"
 						styleClass="ui-button-outlined ui-button-sm"
-						rendered="#{operation.editable() and operation.type().name() eq 'CREATE_COURSE'}"/>
+						rendered="#{operation.editable() and operation.type().name() eq 'CREATE_COURSE' and not teacherRequestsBean.readOnly}"/>
 					<p:commandButton icon="pi pi-trash" title="#{msg['teacher.requests.remove']}"
 						ariaLabel="#{msg['teacher.requests.remove']}"
 						action="#{teacherRequestsBean.remove(operation.id())}"
 						update=":appShell:appContent" process="@this"
 						styleClass="ui-button-outlined ui-button-danger ui-button-sm"
-						rendered="#{operation.editable()}">
+						rendered="#{operation.editable() and not teacherRequestsBean.readOnly}">
 						<p:confirm header="#{msg['teacher.requests.removeConfirmHeader']}"
 							message="#{msg['teacher.requests.removeConfirm']}" icon="pi pi-exclamation-triangle"/>
 					</p:commandButton>

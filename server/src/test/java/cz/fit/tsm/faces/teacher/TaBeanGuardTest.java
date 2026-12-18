@@ -44,6 +44,7 @@ import cz.fit.tsm.security.SecurityConfig;
 import cz.fit.tsm.security.UserPrincipal;
 import cz.fit.tsm.service.CourseService;
 import cz.fit.tsm.service.JwtService;
+import cz.fit.tsm.service.AssistantScopeService;
 import jakarta.faces.application.Application;
 import jakarta.faces.context.FacesContext;
 
@@ -224,8 +225,14 @@ class BeanGuardConfig {
         return mock(TeacherNavBean.class);
     }
 
+
+ @Bean
+ AssistantScopeService assistantScopeService() {
+ return mock(AssistantScopeService.class);
+ }
+
     @Bean
-    TeacherCourseBean teacherCourseBean(CourseService cs, HomeBean hb, TeacherNavBean n) {
-        return new TeacherCourseBean(cs, hb, n);
+    TeacherCourseBean teacherCourseBean(CourseService cs, HomeBean hb, TeacherNavBean n, AssistantScopeService ass) {
+        return new TeacherCourseBean(cs, hb, n, ass);
     }
 }

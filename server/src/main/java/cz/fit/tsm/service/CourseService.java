@@ -24,9 +24,11 @@ import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationCourse;
 import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.model.ServerOperationType;
+import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.repository.CourseRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
+import cz.fit.tsm.security.UserPrincipal;
 
 @Service
 public class CourseService {
@@ -37,14 +39,16 @@ public class CourseService {
 	private final ServerOperationRepository serverOperationRepository;
 	private final ServerOperationCourseRepository serverOperationCourseRepository;
 	private final ServerOperationService serverOperationService;
+	private final AssistantScopeService assistantScopeService;
 
 	public CourseService(CourseRepository courseRepository, ServerOperationRepository serverOperationRepository,
 			ServerOperationCourseRepository serverOperationCourseRepository,
-			ServerOperationService serverOperationService) {
+			ServerOperationService serverOperationService, AssistantScopeService assistantScopeService) {
 		this.courseRepository = courseRepository;
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
 		this.serverOperationService = serverOperationService;
+		this.assistantScopeService = assistantScopeService;
 	}
 
 	@Transactional
@@ -82,8 +86,58 @@ public class CourseService {
 	}
 
 	@Transactional(readOnly = true)
+	public List<CourseResponse> listReadableCourses(UserPrincipal principal) {
+		if (principal == null) {
+			return List.of();
+		}
+		UserRole role = principal.getRole();
+		if (role == null) {
+			return List.of();
+		}
+		return switch (role) {
+		case TEACHER -> courseRepository
+				.findByTeacherIdAndArchivedAtIsNullOrderByNameAsc(principal.getId()).stream()
+				.map(CourseResponse::from)
+				.toList();
+		case TA -> {
+			List<UUID> ids = assistantScopeService.readableCourseIds(principal);
+			if (ids.isEmpty()) {
+				yield List.of();
+			}
+			yield courseRepository.findByIdInAndArchivedAtIsNullOrderByNameAsc(ids).stream()
+					.map(CourseResponse::from)
+					.toList();
+		}
+		default -> List.of();
+		};
+	}
+
+	@Transactional(readOnly = true)
 	public CourseResponse getCourse(UUID courseId, UUID teacherId) {
 		return CourseResponse.from(requireOwnedCourse(courseId, teacherId));
+	}
+
+	@Transactional(readOnly = true)
+	public CourseResponse getReadableCourse(UserPrincipal principal, UUID courseId) {
+		if (principal == null) {
+			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found");
+		}
+		UserRole role = principal.getRole();
+		if (role == null) {
+			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found");
+		}
+		return switch (role) {
+		case TEACHER -> CourseResponse.from(requireOwnedCourse(courseId, principal.getId()));
+		case TA -> {
+			if (!assistantScopeService.canRead(principal, courseId)) {
+				throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found");
+			}
+			Course c = courseRepository.findById(courseId)
+					.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+			yield CourseResponse.from(c);
+		}
+		default -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found");
+		};
 	}
 
 	@Transactional

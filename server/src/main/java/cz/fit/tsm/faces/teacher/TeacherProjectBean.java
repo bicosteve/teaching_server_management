@@ -18,6 +18,7 @@ import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.faces.common.Messages;
+import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.repository.ProjectRepository;
 import cz.fit.tsm.service.ProjectService;
 import cz.fit.tsm.service.TeamImportService;
@@ -149,6 +150,11 @@ public class TeacherProjectBean implements Serializable {
 
 	public boolean isHasResult() {
 		return result != null;
+	}
+
+	public boolean isReadOnly() {
+		UserResponse u = homeBean.getCurrentUser();
+		return u != null && u.role() == UserRole.TA;
 	}
 
 	/** Localised one-line summary of the import counts for the view. */

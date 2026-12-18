@@ -1,0 +1,148 @@
+package cz.fit.tsm.faces.teacher;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+import java.util.ResourceBundle;
+import java.util.UUID;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import cz.fit.tsm.dto.CourseResponse;
+import cz.fit.tsm.dto.UserResponse;
+import cz.fit.tsm.faces.common.HomeBean;
+import cz.fit.tsm.model.CourseStatus;
+import cz.fit.tsm.model.UserRole;
+import cz.fit.tsm.service.AssistantScopeService;
+import cz.fit.tsm.service.CourseService;
+import cz.fit.tsm.security.UserPrincipal;
+import jakarta.faces.application.Application;
+import jakarta.faces.context.FacesContext;
+
+class TeacherCourseBeanTest {
+
+	private FacesContext mockFacesContext;
+	private Application mockApplication;
+
+	@BeforeEach
+	void setUpFacesContext() throws Exception {
+		mockFacesContext = mock(FacesContext.class);
+		mockApplication = mock(Application.class);
+		when(mockFacesContext.getApplication()).thenReturn(mockApplication);
+		ResourceBundle bundle = mock(ResourceBundle.class);
+		when(bundle.getString(any())).thenAnswer(inv -> inv.getArgument(0));
+		when(mockApplication.getResourceBundle(any(FacesContext.class), any())).thenReturn(bundle);
+		java.lang.reflect.Method setCurrentInstance = FacesContext.class.getDeclaredMethod("setCurrentInstance", FacesContext.class);
+		setCurrentInstance.setAccessible(true);
+		setCurrentInstance.invoke(null, mockFacesContext);
+	}
+
+	@AfterEach
+	void tearDownFacesContext() throws Exception {
+		java.lang.reflect.Method setCurrentInstance = FacesContext.class.getDeclaredMethod("setCurrentInstance", FacesContext.class);
+		setCurrentInstance.setAccessible(true);
+		setCurrentInstance.invoke(null, (FacesContext) null);
+	}
+
+	private TeacherCourseBean newBean(CourseService courseService, HomeBean homeBean, TeacherNavBean nav,
+			AssistantScopeService ass) {
+		return new TeacherCourseBean(courseService, homeBean, nav, ass);
+	}
+
+	// --- isReadOnly() ---
+
+	@Test
+	void isReadOnly_trueForTA() {
+		HomeBean homeBean = mock(HomeBean.class);
+		UserResponse taUser = new UserResponse(
+				UUID.randomUUID(), "TA", "User", "ta@test.com", "ta",
+				UserRole.TA, null, null);
+		when(homeBean.getCurrentUser()).thenReturn(taUser);
+
+		TeacherCourseBean bean = newBean(mock(CourseService.class), homeBean, mock(TeacherNavBean.class),
+				mock(AssistantScopeService.class));
+
+		assertTrue(bean.isReadOnly());
+	}
+
+	@Test
+	void isReadOnly_falseForTeacher() {
+		HomeBean homeBean = mock(HomeBean.class);
+		UserResponse teacherUser = new UserResponse(
+				UUID.randomUUID(), "Teacher", "User", "t@test.com", "teacher",
+				UserRole.TEACHER, null, null);
+		when(homeBean.getCurrentUser()).thenReturn(teacherUser);
+
+		TeacherCourseBean bean = newBean(mock(CourseService.class), homeBean, mock(TeacherNavBean.class),
+				mock(AssistantScopeService.class));
+
+		assertFalse(bean.isReadOnly());
+	}
+
+	// --- selectCourse canRead gate ---
+
+	@Test
+	void selectCourse_taRefusesNonReadableCourse() {
+		UUID taId = UUID.randomUUID();
+		UUID courseY = UUID.randomUUID();
+
+		HomeBean homeBean = mock(HomeBean.class);
+		UserPrincipal taPrincipal = mock(UserPrincipal.class);
+		when(taPrincipal.getRole()).thenReturn(UserRole.TA);
+		when(taPrincipal.getId()).thenReturn(taId);
+		when(homeBean.getCurrentPrincipal()).thenReturn(taPrincipal);
+
+		UserResponse taUser = new UserResponse(
+				taId, "TA", "User", "ta@test.com", "ta",
+				UserRole.TA, null, null);
+		when(homeBean.getCurrentUser()).thenReturn(taUser);
+
+		AssistantScopeService scopeService = mock(AssistantScopeService.class);
+		when(scopeService.canRead(taPrincipal, courseY)).thenReturn(false);
+
+		CourseService courseService = mock(CourseService.class);
+
+		TeacherCourseBean bean = newBean(courseService, homeBean, mock(TeacherNavBean.class), scopeService);
+
+		boolean result = bean.selectCourse(courseY);
+
+		assertFalse(result);
+		assertNull(bean.getSelectedCourse());
+	}
+
+	@Test
+	void selectCourse_taAllowsReadableCourse() {
+		UUID taId = UUID.randomUUID();
+		UUID courseX = UUID.randomUUID();
+
+		HomeBean homeBean = mock(HomeBean.class);
+		UserPrincipal taPrincipal = mock(UserPrincipal.class);
+		when(taPrincipal.getRole()).thenReturn(UserRole.TA);
+		when(taPrincipal.getId()).thenReturn(taId);
+		when(homeBean.getCurrentPrincipal()).thenReturn(taPrincipal);
+
+		UserResponse taUser = new UserResponse(
+				taId, "TA", "User", "ta@test.com", "ta",
+				UserRole.TA, null, null);
+		when(homeBean.getCurrentUser()).thenReturn(taUser);
+
+		AssistantScopeService scopeService = mock(AssistantScopeService.class);
+		when(scopeService.canRead(taPrincipal, courseX)).thenReturn(true);
+
+		CourseResponse mockResponse = new CourseResponse(
+				courseX, "X", "desc", "2026/2027",
+				CourseStatus.APPROVED);
+		CourseService courseService = mock(CourseService.class);
+		when(courseService.getReadableCourse(taPrincipal, courseX)).thenReturn(mockResponse);
+
+		TeacherCourseBean bean = newBean(courseService, homeBean, mock(TeacherNavBean.class), scopeService);
+
+		boolean result = bean.selectCourse(courseX);
+
+		assertTrue(result);
+		assertEquals(courseX, bean.getSelectedCourse().id());
+	}
+}
