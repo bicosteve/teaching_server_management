@@ -69,6 +69,7 @@ public class HomeBean {
 			case ADMIN -> "/includes/nav-admin.xhtml";
 			case TEACHER -> "/includes/nav-teacher.xhtml";
 			case STUDENT -> "/includes/nav-student.xhtml";
+			case TA -> "/includes/nav-teacher.xhtml";
 		};
 	}
 

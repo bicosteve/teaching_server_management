@@ -1,4 +1,4 @@
--- Schema for teaching-server-management 
+-- Schema for teaching-server-management
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
 	last_name TEXT NOT NULL,
 	email TEXT NOT NULL UNIQUE,
 	password_hash TEXT NOT NULL,
-	role TEXT NOT NULL CHECK (role IN ('ADMIN', 'TEACHER', 'STUDENT')),
+	role TEXT NOT NULL CHECK (role IN ('ADMIN', 'TEACHER', 'STUDENT', 'TA')),
 	username TEXT NOT NULL UNIQUE,
 	status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'INACTIVE', 'PENDING')),
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -32,6 +32,13 @@ CREATE TABLE IF NOT EXISTS enrollments (
 	course_id UUID NOT NULL REFERENCES courses (id),
 	student_id UUID NOT NULL REFERENCES users (id),
 	UNIQUE (course_id, student_id)
+);
+
+CREATE TABLE IF NOT EXISTS course_assistants (
+	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+	course_id UUID NOT NULL REFERENCES courses (id),
+	assistant_id UUID NOT NULL REFERENCES users (id),
+	UNIQUE (course_id, assistant_id)
 );
 
 CREATE TABLE IF NOT EXISTS projects (
@@ -113,6 +120,7 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
 CREATE INDEX IF NOT EXISTS idx_courses_teacher_id ON courses (teacher_id);
 CREATE INDEX IF NOT EXISTS idx_enrollments_course_id ON enrollments (course_id);
 CREATE INDEX IF NOT EXISTS idx_enrollments_student_id ON enrollments (student_id);
+CREATE INDEX IF NOT EXISTS idx_course_assistants_assistant_id ON course_assistants (assistant_id);
 CREATE INDEX IF NOT EXISTS idx_projects_course_id ON projects (course_id);
 CREATE INDEX IF NOT EXISTS idx_teams_project_id ON teams (project_id);
 CREATE INDEX IF NOT EXISTS idx_team_members_student_id ON team_members (student_id);
