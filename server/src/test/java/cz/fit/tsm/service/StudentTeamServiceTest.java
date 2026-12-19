@@ -558,4 +558,19 @@ class StudentTeamServiceTest {
 		assertEquals(true, ex.getReason().contains("studentTeam.noTeam"));
 		verify(serverOperationService, never()).delete(any(), any());
 	}
+
+	@Test
+	void withdrawOfProvisionedTeamIsUnsupported() {
+		// Detaching a PROVISIONED team from its project is a client-driven re-import, out of scope
+		// here: withdraw must reject with the documented key and must NOT cancel any op.
+		UUID owner = UUID.randomUUID();
+		StudentTeamView provisioned = new StudentTeamView(
+				PROJECT_ID, "owner", owner, List.of(), StudentTeamView.Status.PROVISIONED);
+		when(studentTeamQuery.myTeam(eq(owner), eq(COURSE_ID))).thenReturn(Optional.of(provisioned));
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+				() -> service.withdraw(owner, COURSE_ID));
+		assertEquals(true, ex.getReason().contains("studentTeam.withdrawProvisionedUnsupported"));
+		verify(serverOperationService, never()).delete(any(), any());
+	}
 }
