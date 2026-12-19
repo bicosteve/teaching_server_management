@@ -22,6 +22,7 @@ import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.ServerOperationStudentRepository;
+import cz.fit.tsm.dto.SshRecoveryView;
 import cz.fit.tsm.repository.UserRepository;
 import cz.fit.tsm.validation.StudentLogin;
 
@@ -123,5 +124,21 @@ public class SshRecoveryService {
                 new ServerOperationStudent(saved.getId(), user.getId()));
         log.info("reportLockout: created auto-approved RECOVER_SSH_LOCKOUT for login={}", login);
         return ReportResult.CREATED;
+    }
+
+    /**
+     * The APPROVED recovery operations the applier must drain, as PII-free
+     * {@code {id, login}} views (login read from the operation payload). No names,
+     * no emails leave the server to the cron.
+     */
+    @Transactional(readOnly = true)
+    public List<SshRecoveryView> listPendingRecoveries() {
+        return serverOperationRepository
+                .findByTypeAndStatusOrderByCreatedAtDesc(
+                        ServerOperationType.RECOVER_SSH_LOCKOUT, ServerOperationStatus.APPROVED)
+                .stream()
+                .map(op -> new SshRecoveryView(op.getId(),
+                        String.valueOf(op.getPayload().get("login"))))
+                .toList();
     }
 }

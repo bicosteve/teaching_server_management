@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 
 import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationStatus;
+import cz.fit.tsm.model.ServerOperationType;
 
 public interface ServerOperationRepository extends JpaRepository<ServerOperation, UUID> {
 
@@ -27,6 +28,9 @@ public interface ServerOperationRepository extends JpaRepository<ServerOperation
 	List<ServerOperation> findRecoveryOpsForStudent(@Param("studentId") UUID studentId);
 
 	List<ServerOperation> findByStatusOrderByCreatedAtDesc(ServerOperationStatus status);
+
+	List<ServerOperation> findByTypeAndStatusOrderByCreatedAtDesc(
+			ServerOperationType type, ServerOperationStatus status);
 
 	List<ServerOperation> findByRequestedByOrderByCreatedAtDesc(UUID requestedBy);
 
