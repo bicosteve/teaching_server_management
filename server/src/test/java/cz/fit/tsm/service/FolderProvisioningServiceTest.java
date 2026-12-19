@@ -41,6 +41,7 @@ class FolderProvisioningServiceTest {
 	private ServerOperationRepository operationRepository;
 	private ServerOperationCourseRepository operationCourseRepository;
 	private CourseMutationGuard guard;
+	private PendingOperationGuard pendingGuard;
 	private FolderProvisioningService service;
 
 	@BeforeEach
@@ -49,8 +50,9 @@ class FolderProvisioningServiceTest {
 		operationRepository = Mockito.mock(ServerOperationRepository.class);
 		operationCourseRepository = Mockito.mock(ServerOperationCourseRepository.class);
 		guard = Mockito.mock(CourseMutationGuard.class);
+		pendingGuard = Mockito.mock(PendingOperationGuard.class);
 		service = new FolderProvisioningService(courseRepository, operationRepository,
-				operationCourseRepository, guard);
+				operationCourseRepository, guard, pendingGuard);
 	}
 
 	@Test
@@ -73,6 +75,25 @@ class FolderProvisioningServiceTest {
 						&& op.getRequestedBy().equals(TEACHER_ID)));
 		verify(operationCourseRepository).save(argThat((ServerOperationCourse link) ->
 				link.getOperationId().equals(OP_ID) && link.getCourseId().equals(COURSE_ID)));
+	}
+
+	@Test
+	void requestProvisioning_duplicatePending_throws422_andSavesNothing() {
+		// Item 2: a PENDING PROVISION_FOLDERS for the same course by the same
+		// teacher already exists -> reject the new request with 422.
+		Course course = new Course(TEACHER_ID, "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		when(courseRepository.findByIdAndTeacherId(COURSE_ID, TEACHER_ID))
+				.thenReturn(Optional.of(course));
+		Mockito.doThrow(new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "already pending"))
+				.when(pendingGuard).assertNoDuplicatePending(
+						ServerOperationType.PROVISION_FOLDERS, COURSE_ID, TEACHER_ID);
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+				() -> service.requestProvisioning(COURSE_ID, TEACHER_ID));
+
+		assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.getStatusCode());
+		verify(operationRepository, Mockito.never()).save(any());
+		verify(operationCourseRepository, Mockito.never()).save(any());
 	}
 
 	@Test

@@ -40,19 +40,22 @@ public class StudentAccountDeletionService {
 	private final ServerOperationRepository operationRepository;
 	private final ServerOperationCourseRepository operationCourseRepository;
 	private final CourseMutationGuard mutationGuard;
+	private final PendingOperationGuard pendingGuard;
 
 	public StudentAccountDeletionService(CourseRepository courseRepository,
 			UserRepository userRepository,
 			EnrollmentRepository enrollmentRepository,
 			ServerOperationRepository operationRepository,
 			ServerOperationCourseRepository operationCourseRepository,
-			CourseMutationGuard mutationGuard) {
+			CourseMutationGuard mutationGuard,
+			PendingOperationGuard pendingGuard) {
 		this.courseRepository = courseRepository;
 		this.userRepository = userRepository;
 		this.enrollmentRepository = enrollmentRepository;
 		this.operationRepository = operationRepository;
 		this.operationCourseRepository = operationCourseRepository;
 		this.mutationGuard = mutationGuard;
+		this.pendingGuard = pendingGuard;
 	}
 
 	/**
@@ -74,6 +77,8 @@ public class StudentAccountDeletionService {
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
 		// F12 read-only guard: reject deletion on an archived / mid-archive course.
 		mutationGuard.assertCourseMutable(course);
+		// Item 2: no duplicate PENDING delete-students request for this course.
+		pendingGuard.assertNoDuplicatePending(ServerOperationType.DELETE_STUDENTS, courseId, teacherId);
 
 		// Validate ALL logins BEFORE enqueueing — atomic, no partial saves.
 		for (String login : logins) {

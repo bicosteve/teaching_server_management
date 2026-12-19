@@ -77,5 +77,10 @@ public class AdminAuditBean implements Serializable {
 
 	/** A single audit row shaped for the viewer. */
 	public record AuditLogRow(String actor, String action, Instant when) {
+
+		/** The timestamp as "dd MMM yyyy, HH:mm" in the app's local zone. */
+		public String whenDisplay() {
+			return cz.fit.tsm.faces.common.DateTimeDisplay.format(when);
+		}
 	}
 }

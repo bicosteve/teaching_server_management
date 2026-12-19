@@ -39,6 +39,21 @@ public record ServerOperationResponse(
 	public record MetaField(String labelKey, Object value) {
 	}
 
+	/** Created timestamp as "dd MMM yyyy, HH:mm" in the app's local zone. */
+	public String createdAtDisplay() {
+		return cz.fit.tsm.faces.common.DateTimeDisplay.format(createdAt);
+	}
+
+	/** Approved timestamp as "dd MMM yyyy, HH:mm" in the app's local zone. */
+	public String approvedAtDisplay() {
+		return cz.fit.tsm.faces.common.DateTimeDisplay.format(approvedAt);
+	}
+
+	/** Executed timestamp as "dd MMM yyyy, HH:mm" in the app's local zone. */
+	public String executedAtDisplay() {
+		return cz.fit.tsm.faces.common.DateTimeDisplay.format(executedAt);
+	}
+
 	public static ServerOperationResponse from(ServerOperation operation, String requestedByName,
 			String approvedByName, String linkedCourseName, String linkedCourseAcademicYear,
 			Map<String, Object> teamProvisioning, Map<String, Object> deletionProvisioning,
@@ -102,9 +117,9 @@ public record ServerOperationResponse(
 				new MetaField("admin.operations.target", target),
 				new MetaField("admin.operations.requestedBy", requestedByName),
 				new MetaField("admin.operations.approvedBy", approvedByName),
-				new MetaField("admin.operations.createdAt", createdAt),
-				new MetaField("admin.operations.approvedAt", approvedAt),
-				new MetaField("admin.operations.executedAt", executedAt),
+				new MetaField("admin.operations.createdAt", createdAtDisplay()),
+				new MetaField("admin.operations.approvedAt", approvedAtDisplay()),
+				new MetaField("admin.operations.executedAt", executedAtDisplay()),
 				new MetaField("admin.operations.executionResult", executionResult));
 	}
 

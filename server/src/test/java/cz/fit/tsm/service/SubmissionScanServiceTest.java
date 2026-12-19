@@ -67,7 +67,8 @@ class SubmissionScanServiceTest {
 		submissionRepository = Mockito.mock(SubmissionRepository.class);
 		userRepository = Mockito.mock(UserRepository.class);
 		service = new SubmissionScanService(courseRepository, operationRepository,
-				operationCourseRepository, submissionRepository, userRepository);
+				operationCourseRepository, submissionRepository, userRepository,
+				Mockito.mock(PendingOperationGuard.class));
 	}
 
 	// --- trigger ---

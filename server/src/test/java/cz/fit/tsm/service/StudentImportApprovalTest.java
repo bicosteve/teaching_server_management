@@ -88,7 +88,8 @@ class StudentImportApprovalTest {
 			new StudentCsvParser(), Mockito.mock(ServerOperationRepository.class), operationCourseRepository,
 			diffService, userRepositoryForApproval,
 			enrollmentRepository,
-				org.mockito.Mockito.mock(CourseMutationGuard.class));
+				org.mockito.Mockito.mock(CourseMutationGuard.class),
+				org.mockito.Mockito.mock(PendingOperationGuard.class));
 	}
 
 	private ServerOperation pendingImportOp(ParsedStudentCsv parsed) {

@@ -34,15 +34,18 @@ public class FolderProvisioningService {
 	private final ServerOperationRepository operationRepository;
 	private final ServerOperationCourseRepository operationCourseRepository;
 	private final CourseMutationGuard mutationGuard;
+	private final PendingOperationGuard pendingGuard;
 
 	public FolderProvisioningService(CourseRepository courseRepository,
 			ServerOperationRepository operationRepository,
 			ServerOperationCourseRepository operationCourseRepository,
-			CourseMutationGuard mutationGuard) {
+			CourseMutationGuard mutationGuard,
+			PendingOperationGuard pendingGuard) {
 		this.courseRepository = courseRepository;
 		this.operationRepository = operationRepository;
 		this.operationCourseRepository = operationCourseRepository;
 		this.mutationGuard = mutationGuard;
+		this.pendingGuard = pendingGuard;
 	}
 
 	/**
@@ -59,6 +62,8 @@ public class FolderProvisioningService {
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
 		// F12 read-only guard: reject folder provisioning on an archived / mid-archive course.
 		mutationGuard.assertCourseMutable(course);
+		// Item 2: no duplicate PENDING request of the same kind for this course.
+		pendingGuard.assertNoDuplicatePending(ServerOperationType.PROVISION_FOLDERS, courseId, teacherId);
 
 		ServerOperation operation = new ServerOperation(
 				ServerOperationType.PROVISION_FOLDERS,
