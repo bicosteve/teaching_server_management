@@ -177,6 +177,17 @@ public class ServerOperationService {
 		ServerOperation operation = require(operationId);
 		assertApproved(operation);
 		String result = blankToNull(executionResult);
+		// F12 feedback-time read-only guard (Review Focus #3): a mutating op that was
+		// approved just BEFORE its course was archived must not be applied to the now-
+		// archived course. Record it failed/skipped instead of mutating. The ARCHIVE/
+		// UNARCHIVE ops themselves are of course exempt (they ARE the archive).
+		if (success && mutatesCourseState(operation.getType()) && linkedCourseArchived(operationId)) {
+			operation.markFailed("operation.skipped.courseArchived");
+			serverOperationRepository.save(operation);
+			log.warn("reportExecutionFeedback: skipped mutating op={} type={} — course is archived",
+					operationId, operation.getType());
+			return get(operationId);
+		}
 		if (success) {
 			if (operation.getType() == ServerOperationType.IMPORT_STUDENTS) {
 				try {
@@ -286,6 +297,27 @@ public class ServerOperationService {
 				operation.markCompleted(result);
 				applyFirewallWriteStatus(operation, "WRITTEN");
 			}
+			else if (operation.getType() == ServerOperationType.ARCHIVE_COURSE) {
+				// F12: the client confirmed the student accounts are locked. Only now
+				// does the course leave the active list — stamp archived_at. Does NOT
+				// own course status (excluded from ownsCourseStatus).
+				operation.markCompleted(result);
+				Course course = linkedCourse(operationId);
+				if (course != null) {
+					course.archive(java.time.Instant.now());
+					courseRepository.save(course);
+				}
+			}
+			else if (operation.getType() == ServerOperationType.UNARCHIVE_COURSE) {
+				// F12 mirror: accounts unlocked — clear archived_at so the course
+				// returns to the active list.
+				operation.markCompleted(result);
+				Course course = linkedCourse(operationId);
+				if (course != null) {
+					course.unarchive();
+					courseRepository.save(course);
+				}
+			}
 			else {
 				operation.markCompleted(result);
 				applySuccessfulExecution(operation);
@@ -301,6 +333,13 @@ public class ServerOperationService {
 			// (no course status); the teacher can re-save to re-enqueue.
 			operation.markFailed(result);
 			applyFirewallWriteStatus(operation, "FAILED");
+		}
+		else if (operation.getType() == ServerOperationType.ARCHIVE_COURSE
+				|| operation.getType() == ServerOperationType.UNARCHIVE_COURSE) {
+			// F12 failure: the (un)lock did not complete. Mark FAILED and leave the
+			// course's archived_at exactly as it was — do NOT touch course status.
+			// The teacher re-runs (idempotent) to retry any stragglers.
+			operation.markFailed(result);
 		}
 		else {
 			operation.markFailed(result);
@@ -466,6 +505,24 @@ public class ServerOperationService {
 				.map(ServerOperationCourse::getCourseId)
 				.flatMap(courseId -> courseRepository.findByIdAndTeacherId(courseId, requesterId))
 				.orElse(null);
+	}
+
+	/** True if the op's linked course exists and is archived (F12 read-only guard). */
+	private boolean linkedCourseArchived(UUID operationId) {
+		Course course = linkedCourse(operationId);
+		return course != null && course.isArchived();
+	}
+
+	/**
+	 * Op types that mutate the linked course's student/account/firewall state, so
+	 * must be refused when the course is archived (read-only). The ARCHIVE_COURSE /
+	 * UNARCHIVE_COURSE ops are deliberately NOT here — they are the archive itself.
+	 */
+	private static boolean mutatesCourseState(ServerOperationType type) {
+		return type == ServerOperationType.IMPORT_STUDENTS
+				|| type == ServerOperationType.DELETE_STUDENTS
+				|| type == ServerOperationType.PROVISION_FOLDERS
+				|| type == ServerOperationType.WRITE_FIREWALL_RULES;
 	}
 
 	private boolean hasOtherPendingOps(UUID courseId, UUID excludedOperationId) {
