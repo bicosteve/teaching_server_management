@@ -30,6 +30,7 @@ import cz.fit.tsm.model.ServerOperationType;
 import cz.fit.tsm.model.ServerOperationProject;
 import cz.fit.tsm.model.PasswordResetToken;
 import cz.fit.tsm.model.User;
+import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.repository.CourseRepository;
 import cz.fit.tsm.repository.FirewallRulesRepository;
@@ -373,7 +374,7 @@ public class ServerOperationService {
 				// issue a one-time set-password token and email the student the
 				// link, then audit. A missing email is NOT a failure: the account
 				// is already unlocked, so we complete and audit "(no email)".
-				recoverSshLockout(operation);
+				recoverSshLockout(operation, result);
 			}
 			else {
 				operation.markCompleted(result);
@@ -412,7 +413,12 @@ public class ServerOperationService {
 		// Audit CONFIRMED only when the op actually ended COMPLETED — several
 		// import/delete paths enter the success block and then markFailed, so we
 		// key off the terminal status, never the success flag.
-		if (operation.isCompleted()) {
+		// RECOVER_SSH_LOCKOUT self-audits a login-specific "RECOVERED ..." line in
+		// recoverSshLockout(); it must NOT also fire the generic CONFIRMED tail, or
+		// the F15 log would show two rows per recovery and muddy the "(no email)"
+		// distinction. Every other completed op relies solely on this tail.
+		if (operation.isCompleted()
+				&& operation.getType() != ServerOperationType.RECOVER_SSH_LOCKOUT) {
 			auditService.record(operation.getApprovedBy(), auditAction("CONFIRMED", operation));
 		}
 		log.info("reportExecutionFeedback: op={} success={} type={}",
@@ -829,17 +835,29 @@ public class ServerOperationService {
 	 * "(no email)" audit line records that nothing could be sent. No usable password
 	 * is ever handed back — only a link the student must act on.
 	 */
-	private void recoverSshLockout(ServerOperation operation) {
+	private void recoverSshLockout(ServerOperation operation, String result) {
 		String login = String.valueOf(operation.getPayload().get("login"));
 		User student = userRepository.findByUsername(login).orElse(null);
 		if (student == null) {
 			// The report endpoint validated this login existed as a STUDENT; if it
 			// has since vanished there is nothing to recover. Complete anyway (the
 			// OS account is already unlocked) and audit the anomaly.
-			operation.markCompleted("recovered: student no longer present");
+			operation.markCompleted(result);
 			auditService.record(operation.getApprovedBy(),
 					"RECOVERED ssh-lockout " + login + " (student not found)");
 			log.warn("recoverSshLockout: login={} not found at feedback time — op completed", login);
+			return;
+		}
+		if (student.getRole() != UserRole.STUDENT) {
+			// S3: the account was promoted off STUDENT (e.g. to TA) between report
+			// and feedback. The OS account is already unlocked, so complete — but
+			// NEVER hand a set-password link to a now-staff account. No token, no
+			// email; audit the anomaly so the teacher can see it.
+			operation.markCompleted(result);
+			auditService.record(operation.getApprovedBy(),
+					"RECOVERED ssh-lockout " + login + " (not a student; no link issued)");
+			log.warn("recoverSshLockout: login={} is no longer a STUDENT (role={}) — "
+					+ "op completed, no link issued", login, student.getRole());
 			return;
 		}
 
@@ -848,7 +866,7 @@ public class ServerOperationService {
 		SshRecoveryEmailService.RecoveryEmailOutcome outcome =
 				sshRecoveryEmailService.sendRecoveryLink(student, url);
 
-		operation.markCompleted("recovered");
+		operation.markCompleted(result);
 		String suffix = outcome == SshRecoveryEmailService.RecoveryEmailOutcome.SENT
 				? "" : " (no email)";
 		auditService.record(operation.getApprovedBy(),

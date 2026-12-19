@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -137,6 +138,8 @@ class SshRecoveryFeedbackTest {
         service.reportExecutionFeedback(OP_ID, true, "unlocked", null);
 
         assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+        // S2: the applier's result string is persisted, not discarded.
+        assertEquals("unlocked", op.getExecutionResult());
         verify(passwordResetTokenService).issueFor(STUDENT_ID);
         verify(sshRecoveryEmailService).sendRecoveryLink(
                 argThat(u -> STUDENT_ID.equals(u.getId())),
@@ -145,6 +148,10 @@ class SshRecoveryFeedbackTest {
         verify(auditService).record(eq(AGENT_ID),
                 argThat(a -> a.contains("RECOVERED") && a.contains("xnovak01")
                         && !a.toLowerCase().contains("no email")));
+        // B1: exactly ONE audit record — the self-audited RECOVERED line. The
+        // generic CONFIRMED tail must NOT also fire (that would double the row).
+        verify(auditService, times(1)).record(any(), any());
+        verify(auditService, never()).record(any(), argThat(a -> a.contains("CONFIRMED")));
     }
 
     @Test
@@ -166,6 +173,9 @@ class SshRecoveryFeedbackTest {
         verify(passwordResetTokenService).issueFor(STUDENT_ID);
         verify(auditService).record(eq(AGENT_ID),
                 argThat(a -> a.contains("RECOVERED") && a.toLowerCase().contains("no email")));
+        // B1: still exactly one audit record (the "(no email)" line); no CONFIRMED.
+        verify(auditService, times(1)).record(any(), any());
+        verify(auditService, never()).record(any(), argThat(a -> a.contains("CONFIRMED")));
     }
 
     @Test
@@ -180,5 +190,29 @@ class SshRecoveryFeedbackTest {
         verify(sshRecoveryEmailService, never()).sendRecoveryLink(any(), any());
         // CONFIRMED audit keys off COMPLETED; a FAILED op must not fire it.
         verify(auditService, never()).record(any(), argThat(a -> a.contains("CONFIRMED")));
+    }
+
+    @Test
+    void roleChangedToNonStudentSinceReportSkipsEmailButStillCompletes() {
+        // S3: between report (STUDENT) and feedback the account was promoted to TA.
+        // The completion branch must NOT hand a set-password link to a now-staff
+        // account — it issues no token, sends no email, but still completes (the OS
+        // account is already unlocked) and audits the anomaly.
+        ServerOperation op = approvedRecoveryOp();
+        when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+        User ta = new User("Xavier", "Novak", "xnovak01@fit.vut.cz", "hash",
+                UserRole.TA, "xnovak01", UserStatus.ACTIVE);
+        setField(ta, "id", STUDENT_ID);
+        when(userRepository.findByUsername("xnovak01")).thenReturn(Optional.of(ta));
+
+        service.reportExecutionFeedback(OP_ID, true, "unlocked", null);
+
+        assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+        verify(passwordResetTokenService, never()).issueFor(any());
+        verify(sshRecoveryEmailService, never()).sendRecoveryLink(any(), any());
+        verify(auditService, times(1)).record(any(), any());
+        verify(auditService).record(eq(AGENT_ID),
+                argThat(a -> a.contains("RECOVERED") && a.contains("xnovak01")
+                    && a.toLowerCase().contains("not a student")));
     }
 }

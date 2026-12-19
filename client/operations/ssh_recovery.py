@@ -56,11 +56,14 @@ def detect_locked_students() -> list[str]:
 
 
 def _parse_faillock(output: str) -> dict[str, int]:
-    """Map each ``login:`` section header to its count of failure rows.
+    """Map each ``login:`` section header to its count of VALID failure rows.
 
     A header is a line ending in ``:`` whose text before the colon is a single
-    token (no whitespace). Everything until the next header (blank lines and the
-    table's ``When ...`` column header excluded) counts as a failure row.
+    token (no whitespace). Of the rows until the next header, only those whose
+    last column is ``V`` (Valid) count toward the deny tally — ``faillock`` also
+    lists ``I`` (invalid/expired-interval) rows and keeps rows after an unlock
+    until ``--reset``, and neither of those counts toward the live lock. The
+    ``When ...`` column-header row is skipped.
     """
     counts: dict[str, int] = {}
     current: str | None = None
@@ -79,10 +82,11 @@ def _parse_faillock(output: str) -> dict[str, int]:
             continue
         if current is None:
             continue
-        # Skip the table's column-header row; count real attempt rows only.
+        # Skip the table's column-header row; count only Valid (V) attempt rows.
         if line.lstrip().startswith("When"):
             continue
-        counts[current] += 1
+        if line.split()[-1:] == ["V"]:
+            counts[current] += 1
     return counts
 
 

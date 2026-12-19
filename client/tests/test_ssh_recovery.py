@@ -66,6 +66,25 @@ def test_detect_skips_malformed_and_system_lines() -> None:
     assert all(login == login.strip() and " " not in login for login in locked)
 
 
+def test_detect_counts_only_valid_rows() -> None:
+    """Only Valid (V) rows count; expired (I) rows and post-unlock stragglers don't."""
+    # zmixed03 has 3 rows but only 2 are Valid -> sub-threshold, not reported.
+    output = (
+        "zmixed03:\n"
+        "When                Type  Source      Valid\n"
+        "2026-12-19 08:00:01 RHOST 10.0.0.5     V\n"
+        "2026-12-19 08:00:04 RHOST 10.0.0.5     I\n"
+        "2026-12-19 08:00:09 RHOST 10.0.0.5     V\n"
+    )
+    with patch(
+        "operations.ssh_recovery.run_root",
+        return_value=Mock(returncode=0, stdout=output, stderr=""),
+    ):
+        locked = ssh_recovery.detect_locked_students()
+
+    assert "zmixed03" not in locked
+
+
 def test_report_lockouts_posts_each_and_tolerates_suppression() -> None:
     """Each login is POSTed; a benign/suppressed response does not raise."""
     client = Mock()

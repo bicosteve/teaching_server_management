@@ -63,6 +63,11 @@ sudo chown root:root /etc/tsm/ssh-recovery.conf
 
 The `password` must match `app.ssh-recovery.agent-password` on the server.
 
+> **Use loopback or TLS only.** The agent logs in with this password over
+> `base_url`. Point it at `http://localhost:...` (same host as the server) or an
+> `https://` URL. Never send the agent password to a non-loopback host over plain
+> `http://` — it would travel in cleartext.
+
 ### 3. Add the crontab line (as root)
 
 The cron runs **as root** — it unlocks accounts directly and must not prompt:
