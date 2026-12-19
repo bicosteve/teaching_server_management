@@ -22,6 +22,8 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import cz.fit.tsm.dto.ImportOutcome;
+import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.PasswordResetToken;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserRole;
@@ -121,6 +123,29 @@ class StudentRowImporterTest {
 		assertEquals("new@x.com", existing.getEmail());
 		assertEquals("newlogin", existing.getUsername());
 		assertEquals("2024", existing.getSinceWhen());
+	}
+
+	@Test
+	void reappearingStudent_withWithdrawnEnrollment_isReactivated() {
+		// F17: a student whose enrollment in THIS course was WITHDRAWN (removed from a
+		// prior CSV) reappears in the new import. The existing WITHDRAWN row must be
+		// REACTIVATED (ACTIVE) — not left stale, and never duplicated.
+		UUID studentId = UUID.randomUUID();
+		User existing = persisted(studentId, "A100", "a@x.com", "login100");
+		when(userRepository.findByAdmissionNumber("A100")).thenReturn(Optional.of(existing));
+
+		// A WITHDRAWN enrollment row already exists for this course+student.
+		Enrollment withdrawn = new Enrollment(COURSE_ID, studentId);
+		withdrawn.withdraw(Instant.now());
+		when(enrollmentRepository.existsByCourseIdAndStudentId(COURSE_ID, studentId)).thenReturn(true);
+		when(enrollmentRepository.findByCourseIdAndStudentId(COURSE_ID, studentId))
+				.thenReturn(Optional.of(withdrawn));
+
+		importer.importRow(COURSE_ID, row(1, "A100", "a@x.com", "login100"));
+
+		// The existing row is reactivated (ACTIVE) and saved; no new Enrollment created.
+		assertEquals(EnrollmentStatus.ACTIVE, withdrawn.getStatus());
+		verify(enrollmentRepository).save(withdrawn);
 	}
 
 	@Test
