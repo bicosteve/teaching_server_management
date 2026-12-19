@@ -264,4 +264,32 @@ class StudentTeamServiceTest {
 		assertEquals(true, ex.getReason().contains("studentTeam.ownerNotActive"));
 		verify(serverOperationRepository, never()).save(any());
 	}
+
+	@Test
+	void rejectsWhenOwnerNotFound() {
+		UUID owner = UUID.randomUUID();
+		when(userRepository.findById(eq(owner))).thenReturn(Optional.empty());
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+				() -> service.registerTeam(owner, COURSE_ID, PROJECT_ID, List.of()));
+		assertEquals(true, ex.getReason().contains("studentTeam.ownerNotFound"));
+		verify(serverOperationRepository, never()).save(any());
+	}
+
+	@Test
+	void rejectsWhenMemberCannotBeResolvedToUser() {
+		// A member who passes the active-enrollment and not-teamed checks but whose User row is
+		// absent at admission-resolution time gets a distinct, accurate message key — not "notActive".
+		UUID owner = UUID.randomUUID();
+		UUID ghost = UUID.randomUUID();
+		when(userRepository.findById(eq(owner))).thenReturn(Optional.of(user(owner, "owner", "A0")));
+		when(userRepository.findById(eq(ghost))).thenReturn(Optional.empty());
+		stubActiveRoster(owner, ghost);
+		when(studentTeamQuery.teamedStudentIds(eq(COURSE_ID))).thenReturn(Set.of());
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+				() -> service.registerTeam(owner, COURSE_ID, PROJECT_ID, List.of(ghost)));
+		assertEquals(true, ex.getReason().contains("studentTeam.memberNotFound"));
+		verify(serverOperationRepository, never()).save(any());
+	}
 }

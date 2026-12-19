@@ -120,7 +120,7 @@ public class StudentTeamService {
 		List<String> admissionNumbers = new ArrayList<>();
 		for (UUID memberId : distinctMembers) {
 			User member = userRepository.findById(memberId)
-					.orElseThrow(() -> reject("studentTeam.notActive"));
+					.orElseThrow(() -> reject("studentTeam.memberNotFound"));
 			admissionNumbers.add(member.getAdmissionNumber());
 		}
 
