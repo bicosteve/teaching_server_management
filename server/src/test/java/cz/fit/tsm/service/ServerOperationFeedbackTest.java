@@ -28,6 +28,8 @@ import cz.fit.tsm.dto.IssuedCredential;
 import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.StudentImportRowOutcome;
 import cz.fit.tsm.model.Course;
+import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.CourseStatus;
 import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationCourse;
@@ -481,6 +483,35 @@ class ServerOperationFeedbackTest {
 		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
 		assertEquals(true, course.isArchived());
 		verify(courseRepository).save(course);
+	}
+
+	/** F17: ARCHIVE_COURSE success flips this course's ACTIVE enrollments to COMPLETED. */
+	@Test
+	void archiveCourse_success_completesActiveEnrollments() {
+		ServerOperation op = approvedOp(ServerOperationType.ARCHIVE_COURSE);
+		Course course = new Course(UUID.randomUUID(), "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		setIdViaReflection(course, COURSE_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+
+		Enrollment a = new Enrollment(COURSE_ID, UUID.randomUUID());
+		Enrollment b = new Enrollment(COURSE_ID, UUID.randomUUID());
+		when(enrollmentRepository.findByCourseIdAndStatus(COURSE_ID, EnrollmentStatus.ACTIVE))
+				.thenReturn(List.of(a, b));
+
+		service.reportExecutionFeedback(OP_ID, true, "2 account(s) locked", List.of("xnovak01", "xsvo02"));
+
+		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+		assertEquals(true, course.isArchived());
+		// Both ACTIVE enrollments are now COMPLETED and saved (rows kept).
+		assertEquals(EnrollmentStatus.COMPLETED, a.getStatus());
+		assertEquals(EnrollmentStatus.COMPLETED, b.getStatus());
+		verify(enrollmentRepository).save(a);
+		verify(enrollmentRepository).save(b);
 	}
 
 	/** ARCHIVE_COURSE failure leaves archived_at null (course stays in the active list). */

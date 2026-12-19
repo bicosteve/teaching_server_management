@@ -20,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 import cz.fit.tsm.dto.ServerOperationResponse;
 import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.CourseStatus;
+import cz.fit.tsm.model.Enrollment;
 import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.FirewallRules;
 import cz.fit.tsm.model.ServerOperation;
@@ -321,6 +322,18 @@ public class ServerOperationService {
 				if (course != null) {
 					course.archive(java.time.Instant.now());
 					courseRepository.save(course);
+					// F17: this course finished for its ACTIVE students — flip their
+					// enrollments to COMPLETED (rows kept). COMPLETED is reached ONLY
+					// via archive; it marks "done here", independent of the OS-account
+					// lock (which is cross-course-aware). Archived courses' enrollments
+					// being COMPLETED (not ACTIVE) is what auto-excludes them from the
+					// "ACTIVE in another course" checks elsewhere.
+					java.time.Instant archivedAt = java.time.Instant.now();
+					for (Enrollment enrollment : enrollmentRepository
+							.findByCourseIdAndStatus(course.getId(), EnrollmentStatus.ACTIVE)) {
+						enrollment.complete(archivedAt);
+						enrollmentRepository.save(enrollment);
+					}
 				}
 			}
 			else if (operation.getType() == ServerOperationType.UNARCHIVE_COURSE) {
