@@ -1,11 +1,28 @@
 <ui:composition xmlns="http://www.w3.org/1999/xhtml"
 	xmlns:ui="jakarta.faces.facelets"
+	xmlns:h="jakarta.faces.html"
 	xmlns:p="http://primefaces.org/ui">
 	<ui:include src="/includes/page-header.xhtml">
-		<ui:param name="title" value="#{msg['student.home.welcome']}"/>
-		<ui:param name="subtitle" value="#{msg['student.home.subtitle']}"/>
+		<ui:param name="title" value="#{msg['student.courses.heading']}"/>
+		<ui:param name="subtitle" value="#{msg['student.courses.subtitle']}"/>
 	</ui:include>
-	<p:card>
-		<p class="m-0 text-sm font-normal text-color-secondary">#{msg['student.home.description']}</p>
+
+	<p:card rendered="#{studentCoursesBean.hasEnrollments}">
+		<p class="m-0 mb-3 text-sm font-normal text-color-secondary">#{msg['student.courses.hint']}</p>
+		<p:dataTable value="#{studentCoursesBean.myEnrollments}" var="e"
+			stripedRows="true" styleClass="w-full" tableStyle="width:100%; table-layout:fixed">
+			<p:column headerText="#{msg['student.courses.col.course']}" style="width:70%">
+				<span class="text-sm font-normal">#{e.courseName()}</span>
+			</p:column>
+			<p:column headerText="#{msg['student.courses.col.status']}" style="width:30%">
+				<p:tag value="#{msg['f1.roster.status.'.concat(e.status().name())]}"
+					severity="#{e.status().name() eq 'ACTIVE' ? 'success'
+						: (e.status().name() eq 'COMPLETED' ? 'info' : 'warning')}"/>
+			</p:column>
+		</p:dataTable>
+	</p:card>
+
+	<p:card rendered="#{not studentCoursesBean.hasEnrollments}">
+		<p class="m-0 text-sm font-normal text-color-secondary">#{msg['student.courses.empty']}</p>
 	</p:card>
 </ui:composition>
