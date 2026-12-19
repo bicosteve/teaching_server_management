@@ -195,6 +195,7 @@ public class StudentTeamBean implements Serializable {
                     selectedMemberIds);
             Messages.infoKey("studentTeam.registered");
             this.selectedMemberIds = new ArrayList<>();
+            this.selectedProjectId = null;
         }
         catch (ResponseStatusException ex) {
             surface(ex);
@@ -254,7 +255,6 @@ public class StudentTeamBean implements Serializable {
      */
     private void surface(ResponseStatusException ex) {
         String reason = ex.getReason();
-        Messages.error(reason != null ? Messages.get(reason)
-                : Messages.get("studentTeam.actionFailed"));
+        Messages.errorKey(reason != null ? reason : "studentTeam.actionFailed");
     }
 }
