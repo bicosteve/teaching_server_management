@@ -21,9 +21,11 @@ import jakarta.faces.context.FacesContext;
 
 import cz.fit.tsm.dto.CourseResponse;
 import cz.fit.tsm.dto.IssuedCredential;
+import cz.fit.tsm.dto.RosterEntry;
 import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.model.UserRole;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.security.UserPrincipal;
 import cz.fit.tsm.service.EnrollmentQueryService;
@@ -86,12 +88,12 @@ class TeacherStudentBeanTest {
 		CourseResponse course = new CourseResponse(courseId, "Test Course", "desc", "2024/2025",
 				cz.fit.tsm.model.CourseStatus.SYNCED, false);
 
-		UserResponse marked1 = new UserResponse(UUID.randomUUID(), "Marked", "One", "m1@x.com",
-				"markedLogin1", UserRole.STUDENT, UserStatus.MARKED_FOR_REMOVAL, now);
-		UserResponse marked2 = new UserResponse(UUID.randomUUID(), "Marked", "Two", "m2@x.com",
-				"markedLogin2", UserRole.STUDENT, UserStatus.MARKED_FOR_REMOVAL, now);
-		UserResponse active = new UserResponse(UUID.randomUUID(), "Active", "Student", "a@x.com",
-				"activeLogin", UserRole.STUDENT, UserStatus.ACTIVE, now);
+		RosterEntry marked1 = new RosterEntry(UUID.randomUUID(), "Marked", "One", "m1@x.com",
+				"markedLogin1", UserStatus.MARKED_FOR_REMOVAL, EnrollmentStatus.ACTIVE);
+		RosterEntry marked2 = new RosterEntry(UUID.randomUUID(), "Marked", "Two", "m2@x.com",
+				"markedLogin2", UserStatus.MARKED_FOR_REMOVAL, EnrollmentStatus.ACTIVE);
+		RosterEntry active = new RosterEntry(UUID.randomUUID(), "Active", "Student", "a@x.com",
+				"activeLogin", UserStatus.ACTIVE, EnrollmentStatus.ACTIVE);
 
 		HomeBean homeBean = Mockito.mock(HomeBean.class);
 		TeacherCourseBean courseBean = Mockito.mock(TeacherCourseBean.class);
