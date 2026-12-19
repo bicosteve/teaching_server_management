@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -58,6 +59,7 @@ class StudentTeamServiceTest {
 	private ServerOperationRepository serverOperationRepository;
 	private ServerOperationProjectRepository serverOperationProjectRepository;
 	private ProjectRepository projectRepository;
+	private ServerOperationService serverOperationService;
 	private StudentTeamService service;
 
 	private final StudentTeamPayloadFactory payloadFactory = new StudentTeamPayloadFactory();
@@ -70,9 +72,10 @@ class StudentTeamServiceTest {
 		serverOperationRepository = Mockito.mock(ServerOperationRepository.class);
 		serverOperationProjectRepository = Mockito.mock(ServerOperationProjectRepository.class);
 		projectRepository = Mockito.mock(ProjectRepository.class);
+		serverOperationService = Mockito.mock(ServerOperationService.class);
 		service = new StudentTeamService(userRepository, enrollmentRepository, studentTeamQuery,
 				payloadFactory, serverOperationRepository, serverOperationProjectRepository,
-				projectRepository);
+				projectRepository, serverOperationService);
 
 		// Default: the owner has no existing team in the course, so the deadline-collision
 		// check is a no-op. Individual tests override myTeam to exercise the collision rule.
@@ -440,5 +443,119 @@ class StudentTeamServiceTest {
 
 		assertEquals(SAVED_OP_ID, returned);
 		verify(serverOperationRepository).save(any(ServerOperation.class));
+	}
+
+	/** Builds a PENDING IMPORT_TEAMS op requested by the given owner, with a fixed id. */
+	private static ServerOperation importTeamsOp(UUID id, UUID owner) {
+		ServerOperation op = new ServerOperation(ServerOperationType.IMPORT_TEAMS,
+				new java.util.HashMap<>(), ServerOperationStatus.PENDING, owner);
+		setField(op, ServerOperation.class, "id", id);
+		return op;
+	}
+
+	@Test
+	void editRosterEnqueuesFreshOp() {
+		UUID owner = UUID.randomUUID();
+		UUID m1 = UUID.randomUUID();
+		when(userRepository.findById(eq(owner))).thenReturn(Optional.of(user(owner, "owner", "A0")));
+		when(userRepository.findById(eq(m1))).thenReturn(Optional.of(user(m1, "mike", "A1")));
+		stubActiveRoster(owner, m1);
+		// The owner is already on a team (PENDING on PROJECT_ID with just themselves) and is in the
+		// teamed set — editRoster must NOT be blocked by the owner being "already teamed".
+		when(studentTeamQuery.myTeam(eq(owner), eq(COURSE_ID)))
+				.thenReturn(Optional.of(teamView(PROJECT_ID, owner)));
+		when(studentTeamQuery.teamedStudentIds(eq(COURSE_ID))).thenReturn(Set.of(owner));
+		stubOpSaveAssignsId();
+
+		UUID returned = service.editRoster(owner, COURSE_ID, PROJECT_ID, List.of(m1));
+
+		assertEquals(SAVED_OP_ID, returned);
+		verify(serverOperationRepository).save(any(ServerOperation.class));
+	}
+
+	@Test
+	void editRosterStillRejectsAddingSomeoneElsesTeammate() {
+		UUID owner = UUID.randomUUID();
+		UUID m2 = UUID.randomUUID();
+		when(userRepository.findById(eq(owner))).thenReturn(Optional.of(user(owner, "owner", "A0")));
+		when(userRepository.findById(eq(m2))).thenReturn(Optional.of(user(m2, "max", "A2")));
+		stubActiveRoster(owner, m2);
+		// Owner's own team contains only the owner; m2 is on ANOTHER team.
+		when(studentTeamQuery.myTeam(eq(owner), eq(COURSE_ID)))
+				.thenReturn(Optional.of(teamView(PROJECT_ID, owner)));
+		when(studentTeamQuery.teamedStudentIds(eq(COURSE_ID))).thenReturn(Set.of(owner, m2));
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+				() -> service.editRoster(owner, COURSE_ID, PROJECT_ID, List.of(m2)));
+		assertEquals(true, ex.getReason().contains("studentTeam.alreadyTeamed"));
+		verify(serverOperationRepository, never()).save(any());
+	}
+
+	@Test
+	void attachToProjectRunsDeadlineCheck() {
+		UUID owner = UUID.randomUUID();
+		UUID projectA = UUID.randomUUID();
+		UUID projectB = UUID.randomUUID();
+		Instant deadline = Instant.parse("2030-06-01T12:00:00Z");
+
+		when(userRepository.findById(eq(owner))).thenReturn(Optional.of(user(owner, "owner", "A0")));
+		stubActiveRoster(owner);
+		when(studentTeamQuery.teamedStudentIds(eq(COURSE_ID))).thenReturn(Set.of(owner));
+		// Owner's existing team on projectA (deadline D).
+		when(studentTeamQuery.myTeam(eq(owner), eq(COURSE_ID)))
+				.thenReturn(Optional.of(teamView(projectA, owner)));
+		when(projectRepository.findById(eq(projectA)))
+				.thenReturn(Optional.of(project(projectA, COURSE_ID, deadline)));
+		// Target projectB in the same course with the SAME exact deadline.
+		when(projectRepository.findById(eq(projectB)))
+				.thenReturn(Optional.of(project(projectB, COURSE_ID, deadline)));
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+				() -> service.attachToProject(owner, COURSE_ID, projectB, List.of()));
+		assertEquals(true, ex.getReason().contains("studentTeam.deadlineCollision"));
+		verify(serverOperationRepository, never()).save(any());
+	}
+
+	@Test
+	void withdrawCancelsPendingOp() {
+		UUID owner = UUID.randomUUID();
+		UUID opId = UUID.randomUUID();
+		// Owner's team is PENDING on PROJECT_ID.
+		when(studentTeamQuery.myTeam(eq(owner), eq(COURSE_ID)))
+				.thenReturn(Optional.of(teamView(PROJECT_ID, owner)));
+		// The owner has one PENDING IMPORT_TEAMS op, linked to PROJECT_ID (which is in COURSE_ID).
+		ServerOperation op = importTeamsOp(opId, owner);
+		when(serverOperationRepository.findByRequestedByAndStatusOrderByCreatedAtDesc(
+				eq(owner), eq(ServerOperationStatus.PENDING))).thenReturn(List.of(op));
+		when(serverOperationProjectRepository.findByOperationId(eq(opId)))
+				.thenReturn(Optional.of(new ServerOperationProject(opId, PROJECT_ID)));
+		doNothing().when(serverOperationService).delete(any(), any());
+
+		service.withdraw(owner, COURSE_ID);
+
+		verify(serverOperationService).delete(eq(opId), eq(owner));
+	}
+
+	@Test
+	void withdrawThrowsWhenNoTeam() {
+		UUID owner = UUID.randomUUID();
+		when(studentTeamQuery.myTeam(eq(owner), eq(COURSE_ID))).thenReturn(Optional.empty());
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+				() -> service.withdraw(owner, COURSE_ID));
+		assertEquals(true, ex.getReason().contains("studentTeam.noTeam"));
+		verify(serverOperationService, never()).delete(any(), any());
+	}
+
+	@Test
+	void onlyOwnerCanWithdraw_nonOwnerGetsNoTeam() {
+		UUID nonOwner = UUID.randomUUID();
+		// myTeam is keyed on the student; a non-owner owns no team -> empty -> noTeam.
+		when(studentTeamQuery.myTeam(eq(nonOwner), eq(COURSE_ID))).thenReturn(Optional.empty());
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+				() -> service.withdraw(nonOwner, COURSE_ID));
+		assertEquals(true, ex.getReason().contains("studentTeam.noTeam"));
+		verify(serverOperationService, never()).delete(any(), any());
 	}
 }

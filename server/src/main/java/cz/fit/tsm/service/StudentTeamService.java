@@ -63,12 +63,14 @@ public class StudentTeamService {
 	private final ServerOperationRepository serverOperationRepository;
 	private final ServerOperationProjectRepository serverOperationProjectRepository;
 	private final ProjectRepository projectRepository;
+	private final ServerOperationService serverOperationService;
 
 	public StudentTeamService(UserRepository userRepository, EnrollmentRepository enrollmentRepository,
 			StudentTeamQuery studentTeamQuery, StudentTeamPayloadFactory payloadFactory,
 			ServerOperationRepository serverOperationRepository,
 			ServerOperationProjectRepository serverOperationProjectRepository,
-			ProjectRepository projectRepository) {
+			ProjectRepository projectRepository,
+			ServerOperationService serverOperationService) {
 		this.userRepository = userRepository;
 		this.enrollmentRepository = enrollmentRepository;
 		this.studentTeamQuery = studentTeamQuery;
@@ -76,6 +78,7 @@ public class StudentTeamService {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationProjectRepository = serverOperationProjectRepository;
 		this.projectRepository = projectRepository;
+		this.serverOperationService = serverOperationService;
 	}
 
 	/**
@@ -88,6 +91,49 @@ public class StudentTeamService {
 	 *         the course, or a member is already on a team.
 	 */
 	public UUID registerTeam(UUID ownerId, UUID courseId, UUID projectId, List<UUID> memberIds) {
+		// First-time registration excludes nobody from the already-teamed check: the
+		// owner must not already be on any team (provisioned or pending).
+		return enqueueTeamOp(ownerId, courseId, projectId, memberIds, Set.of());
+	}
+
+	/**
+	 * Owner-only roster change: enqueue a FRESH {@code IMPORT_TEAMS} op (a full-replace
+	 * re-import) with the given roster. Unlike {@link #registerTeam}, the owner's own
+	 * existing team members are exempt from the already-teamed rejection, so re-adding
+	 * current teammates is allowed while adding someone on ANOTHER team is still refused.
+	 * Returns the created operation's id.
+	 *
+	 * @throws ResponseStatusException {@code UNPROCESSABLE_ENTITY} with the same keys as
+	 *     {@link #registerTeam} (size, active enrollment, already-teamed, deadline).
+	 */
+	public UUID editRoster(UUID ownerId, UUID courseId, UUID projectId, List<UUID> memberIds) {
+		return enqueueTeamOp(ownerId, courseId, projectId, memberIds, ownTeamMemberIds(ownerId, courseId));
+	}
+
+	/**
+	 * Attach the owner's team to a (possibly different) project in the course. Runs the
+	 * deadline-collision check for {@code newProjectId} and, like {@link #editRoster},
+	 * exempts the owner's own existing team members from the already-teamed rejection.
+	 * Returns the created operation's id.
+	 *
+	 * @throws ResponseStatusException {@code UNPROCESSABLE_ENTITY} with the same keys as
+	 *     {@link #registerTeam} (notably {@code studentTeam.deadlineCollision}).
+	 */
+	public UUID attachToProject(UUID ownerId, UUID courseId, UUID newProjectId, List<UUID> memberIds) {
+		return enqueueTeamOp(ownerId, courseId, newProjectId, memberIds, ownTeamMemberIds(ownerId, courseId));
+	}
+
+	/**
+	 * Shared validate + enqueue path behind {@link #registerTeam}, {@link #editRoster}
+	 * and {@link #attachToProject}. Validates the roster (deadline collision, owner
+	 * resolved, distinct size ≤ five, every member ACTIVE, none already teamed except
+	 * those in {@code ignoreTeamed}) then enqueues a PENDING {@code IMPORT_TEAMS} op
+	 * linked to the project. {@code ignoreTeamed} is the set of student ids exempt from
+	 * the already-teamed check: empty for first registration, the owner's current team
+	 * members for an edit/attach (so the owner is not blocked by their own team).
+	 */
+	private UUID enqueueTeamOp(UUID ownerId, UUID courseId, UUID projectId, List<UUID> memberIds,
+			Set<UUID> ignoreTeamed) {
 		assertNoDeadlineCollision(ownerId, courseId, projectId);
 
 		User owner = userRepository.findById(ownerId)
@@ -120,7 +166,9 @@ public class StudentTeamService {
 
 		Set<UUID> teamedStudentIds = studentTeamQuery.teamedStudentIds(courseId);
 		for (UUID memberId : distinctMembers) {
-			if (teamedStudentIds.contains(memberId)) {
+			// A member already on the owner's OWN team (ignoreTeamed) is re-added freely;
+			// anyone on a DIFFERENT team is still rejected.
+			if (teamedStudentIds.contains(memberId) && !ignoreTeamed.contains(memberId)) {
 				throw reject("studentTeam.alreadyTeamed");
 			}
 		}
@@ -136,10 +184,89 @@ public class StudentTeamService {
 		ServerOperation saved = serverOperationRepository.save(new ServerOperation(
 				ServerOperationType.IMPORT_TEAMS, payload, ServerOperationStatus.PENDING, ownerId));
 		serverOperationProjectRepository.save(new ServerOperationProject(saved.getId(), projectId));
-		log.info("registerTeam: enqueued IMPORT_TEAMS op={} project={} owner={} members={}",
+		log.info("enqueueTeamOp: enqueued IMPORT_TEAMS op={} project={} owner={} members={}",
 				saved.getId(), projectId, ownerId, distinctMembers.size());
 
 		return saved.getId();
+	}
+
+	/**
+	 * Cancel the owner's own team in the course ("withdraw"). The team is found via
+	 * {@link StudentTeamQuery#myTeam} (per-student, so a non-owner naturally finds no
+	 * team they own). A PENDING team is cancelled by deleting its {@code IMPORT_TEAMS}
+	 * operation through {@link ServerOperationService#delete}, which re-checks ownership
+	 * so a non-owner can never cancel someone else's request.
+	 *
+	 * @throws ResponseStatusException {@code UNPROCESSABLE_ENTITY} with key
+	 *     {@code studentTeam.noTeam} if the caller owns no team in the course, or
+	 *     {@code studentTeam.withdrawProvisionedUnsupported} for a PROVISIONED team
+	 *     (detaching a provisioned team is a later client-driven re-import, out of scope).
+	 */
+	public void withdraw(UUID ownerId, UUID courseId) {
+		StudentTeamView team = studentTeamQuery.myTeam(ownerId, courseId)
+				.orElseThrow(() -> reject("studentTeam.noTeam"));
+
+		if (team.status() == StudentTeamView.Status.PENDING) {
+			UUID opId = ownerPendingTeamOpId(ownerId, courseId)
+					.orElseThrow(() -> reject("studentTeam.noTeam"));
+			// delete() re-checks ownership (requestedBy == ownerId) and cancels the request.
+			serverOperationService.delete(opId, ownerId);
+			log.info("withdraw: cancelled pending team op={} owner={} course={}", opId, ownerId, courseId);
+			return;
+		}
+
+		// PROVISIONED: detaching a real team from its project is a client-driven re-import
+		// handled by a later task; refuse explicitly rather than silently no-op.
+		throw reject("studentTeam.withdrawProvisionedUnsupported");
+	}
+
+	/**
+	 * The member ids of the owner's own team in the course, used as the already-teamed
+	 * exemption for {@link #editRoster}/{@link #attachToProject}. Always includes the
+	 * owner themselves (they own the team, so re-registering must never be blocked by it)
+	 * plus every current teammate; empty if the owner has no team in the course.
+	 */
+	private Set<UUID> ownTeamMemberIds(UUID ownerId, UUID courseId) {
+		Optional<StudentTeamView> team = studentTeamQuery.myTeam(ownerId, courseId);
+		if (team.isEmpty()) {
+			return Set.of();
+		}
+		Set<UUID> ids = new LinkedHashSet<>();
+		ids.add(ownerId);
+		for (StudentTeamView.MemberView member : team.get().members()) {
+			if (member.studentId() != null) {
+				ids.add(member.studentId());
+			}
+		}
+		return ids;
+	}
+
+	/**
+	 * The id of the owner's current PENDING {@code IMPORT_TEAMS} operation in the course,
+	 * if any. Found among the owner's PENDING ops, filtered to {@code IMPORT_TEAMS} whose
+	 * linked project belongs to {@code courseId}. Most-recent first (the repository orders
+	 * by created-at desc).
+	 */
+	private Optional<UUID> ownerPendingTeamOpId(UUID ownerId, UUID courseId) {
+		for (ServerOperation op : serverOperationRepository
+				.findByRequestedByAndStatusOrderByCreatedAtDesc(ownerId, ServerOperationStatus.PENDING)) {
+			if (op.getType() != ServerOperationType.IMPORT_TEAMS) {
+				continue;
+			}
+			UUID projectId = serverOperationProjectRepository.findByOperationId(op.getId())
+					.map(ServerOperationProject::getProjectId)
+					.orElse(null);
+			if (projectId == null) {
+				continue;
+			}
+			boolean inCourse = projectRepository.findById(projectId)
+					.map(project -> courseId.equals(project.getCourseId()))
+					.orElse(false);
+			if (inCourse) {
+				return Optional.of(op.getId());
+			}
+		}
+		return Optional.empty();
 	}
 
 	/**
