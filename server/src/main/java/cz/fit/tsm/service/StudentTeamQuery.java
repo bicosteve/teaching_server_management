@@ -1,0 +1,207 @@
+package cz.fit.tsm.service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import org.springframework.stereotype.Service;
+
+import cz.fit.tsm.dto.StudentTeamView;
+import cz.fit.tsm.model.Project;
+import cz.fit.tsm.model.ServerOperation;
+import cz.fit.tsm.model.ServerOperationProject;
+import cz.fit.tsm.model.ServerOperationStatus;
+import cz.fit.tsm.model.ServerOperationType;
+import cz.fit.tsm.model.Team;
+import cz.fit.tsm.model.TeamMembership;
+import cz.fit.tsm.model.User;
+import cz.fit.tsm.repository.ProjectRepository;
+import cz.fit.tsm.repository.ServerOperationProjectRepository;
+import cz.fit.tsm.repository.ServerOperationRepository;
+import cz.fit.tsm.repository.TeamMembershipRepository;
+import cz.fit.tsm.repository.TeamRepository;
+import cz.fit.tsm.repository.UserRepository;
+import cz.fit.tsm.service.csv.ParsedTeamRow;
+
+/**
+ * Read-only projection of the derived student-team state (PR #18). There is no
+ * student-team table: a team is either a PENDING {@code IMPORT_TEAMS} operation
+ * (members encoded in its jsonb payload, team_name = owner's username) awaiting
+ * admin approval, or a provisioned {@code teams}/{@code team_members} pair created
+ * when the operation is approved. This service unifies both views so the student
+ * UI and the team-formation guards can ask "who is already on a team?" and "what
+ * is my team?" without caring which state a team is in.
+ *
+ * <p>Per-project N+1 lookups are accepted here, matching the existing team-import
+ * projection pattern; a course has few projects.
+ */
+@Service
+public class StudentTeamQuery {
+
+	private final ServerOperationRepository serverOperationRepository;
+	private final ServerOperationProjectRepository serverOperationProjectRepository;
+	private final ProjectRepository projectRepository;
+	private final TeamRepository teamRepository;
+	private final TeamMembershipRepository teamMembershipRepository;
+	private final UserRepository userRepository;
+
+	public StudentTeamQuery(ServerOperationRepository serverOperationRepository,
+			ServerOperationProjectRepository serverOperationProjectRepository,
+			ProjectRepository projectRepository, TeamRepository teamRepository,
+			TeamMembershipRepository teamMembershipRepository, UserRepository userRepository) {
+		this.serverOperationRepository = serverOperationRepository;
+		this.serverOperationProjectRepository = serverOperationProjectRepository;
+		this.projectRepository = projectRepository;
+		this.teamRepository = teamRepository;
+		this.teamMembershipRepository = teamMembershipRepository;
+		this.userRepository = userRepository;
+	}
+
+	/**
+	 * The students in the course who are already on a team, whether the team is
+	 * provisioned or still pending approval. Used by the team-formation guards to
+	 * reject a student who is already committed.
+	 */
+	public Set<UUID> teamedStudentIds(UUID courseId) {
+		Set<UUID> result = new LinkedHashSet<>(provisionedStudentIds(courseId));
+		result.addAll(pendingStudentIds(courseId));
+		return result;
+	}
+
+	/**
+	 * The students in the course who are on a <em>provisioned</em> team only
+	 * (ignores pending operations). Used by the approval-time race resolver so a
+	 * student can be on at most one real team.
+	 */
+	public Set<UUID> provisionedStudentIds(UUID courseId) {
+		Set<UUID> result = new LinkedHashSet<>();
+		for (UUID projectId : courseProjectIds(courseId)) {
+			for (TeamMembership membership : teamMembershipRepository.findByProjectId(projectId)) {
+				result.add(membership.getStudentId());
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * The student's team for display, if any. Prefers a provisioned membership,
+	 * then a pending team the student owns, then a pending team the student is a
+	 * member of. Empty if the student is on no team in the course.
+	 */
+	public Optional<StudentTeamView> myTeam(UUID studentId, UUID courseId) {
+		Set<UUID> projectIds = courseProjectIds(courseId);
+
+		Optional<StudentTeamView> provisioned = provisionedTeamFor(studentId, projectIds);
+		if (provisioned.isPresent()) {
+			return provisioned;
+		}
+
+		List<ServerOperation> pendingOps = pendingOpsInProjects(projectIds);
+
+		// Owned pending team takes priority over being a member of someone else's.
+		for (ServerOperation op : pendingOps) {
+			if (studentId.equals(op.getRequestedBy())) {
+				return Optional.of(pendingView(op, projectOf(op)));
+			}
+		}
+		for (ServerOperation op : pendingOps) {
+			StudentTeamView view = pendingView(op, projectOf(op));
+			boolean isMember = view.members().stream()
+					.anyMatch(m -> studentId.equals(m.studentId()));
+			if (isMember) {
+				return Optional.of(view);
+			}
+		}
+		return Optional.empty();
+	}
+
+	private Set<UUID> pendingStudentIds(UUID courseId) {
+		Set<UUID> projectIds = courseProjectIds(courseId);
+		Set<UUID> result = new LinkedHashSet<>();
+		for (ServerOperation op : pendingOpsInProjects(projectIds)) {
+			for (ParsedTeamRow row : TeamImportPayload.decodeRows(op.getPayload())) {
+				userRepository.findByAdmissionNumber(row.admissionNumber())
+						.ifPresent(user -> result.add(user.getId()));
+			}
+		}
+		return result;
+	}
+
+	private Optional<StudentTeamView> provisionedTeamFor(UUID studentId, Set<UUID> projectIds) {
+		for (UUID projectId : projectIds) {
+			List<TeamMembership> memberships = teamMembershipRepository.findByProjectId(projectId);
+			Optional<TeamMembership> mine = memberships.stream()
+					.filter(m -> studentId.equals(m.getStudentId()))
+					.findFirst();
+			if (mine.isEmpty()) {
+				continue;
+			}
+			UUID teamId = mine.get().getTeamId();
+			Team team = teamRepository.findByProjectId(projectId).stream()
+					.filter(t -> teamId.equals(t.getId()))
+					.findFirst()
+					.orElse(null);
+			List<StudentTeamView.MemberView> members = memberships.stream()
+					.filter(m -> teamId.equals(m.getTeamId()))
+					.map(m -> memberView(m.getStudentId()))
+					.collect(Collectors.toList());
+			String teamName = team != null ? team.getName() : null;
+			return Optional.of(new StudentTeamView(projectId, teamName, null, members,
+					StudentTeamView.Status.PROVISIONED));
+		}
+		return Optional.empty();
+	}
+
+	private StudentTeamView pendingView(ServerOperation op, UUID projectId) {
+		List<ParsedTeamRow> rows = TeamImportPayload.decodeRows(op.getPayload());
+		String teamName = rows.isEmpty() ? null : rows.get(0).teamName();
+		List<StudentTeamView.MemberView> members = new ArrayList<>();
+		for (ParsedTeamRow row : rows) {
+			members.add(userRepository.findByAdmissionNumber(row.admissionNumber())
+					.map(user -> new StudentTeamView.MemberView(
+							user.getId(), user.getUsername(), fullName(user)))
+					.orElseGet(() -> new StudentTeamView.MemberView(null, null, null)));
+		}
+		return new StudentTeamView(projectId, teamName, op.getRequestedBy(), members,
+				StudentTeamView.Status.PENDING);
+	}
+
+	private StudentTeamView.MemberView memberView(UUID studentId) {
+		return userRepository.findById(studentId)
+				.map(user -> new StudentTeamView.MemberView(
+						user.getId(), user.getUsername(), fullName(user)))
+				.orElseGet(() -> new StudentTeamView.MemberView(studentId, null, null));
+	}
+
+	private List<ServerOperation> pendingOpsInProjects(Set<UUID> projectIds) {
+		List<ServerOperation> result = new ArrayList<>();
+		for (ServerOperation op : serverOperationRepository.findByTypeAndStatusOrderByCreatedAtDesc(
+				ServerOperationType.IMPORT_TEAMS, ServerOperationStatus.PENDING)) {
+			UUID projectId = projectOf(op);
+			if (projectId != null && projectIds.contains(projectId)) {
+				result.add(op);
+			}
+		}
+		return result;
+	}
+
+	private UUID projectOf(ServerOperation op) {
+		return serverOperationProjectRepository.findByOperationId(op.getId())
+				.map(ServerOperationProject::getProjectId)
+				.orElse(null);
+	}
+
+	private Set<UUID> courseProjectIds(UUID courseId) {
+		return projectRepository.findByCourseId(courseId).stream()
+				.map(Project::getId)
+				.collect(Collectors.toCollection(LinkedHashSet::new));
+	}
+
+	private static String fullName(User user) {
+		return user.getFirstName() + " " + user.getLastName();
+	}
+}
