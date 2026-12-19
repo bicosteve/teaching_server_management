@@ -392,4 +392,53 @@ class StudentTeamServiceTest {
 		assertEquals(SAVED_OP_ID, returned);
 		verify(serverOperationRepository).save(any(ServerOperation.class));
 	}
+
+	@Test
+	void allowsReRegisterOnSameProjectEvenThoughDeadlinesEqual() {
+		// Re-registering on the SAME project the team is already attached to is not a collision,
+		// even though the target and existing deadlines are trivially equal (same project).
+		UUID owner = UUID.randomUUID();
+		Instant deadline = Instant.parse("2030-06-01T12:00:00Z");
+
+		when(userRepository.findById(eq(owner))).thenReturn(Optional.of(user(owner, "owner", "A0")));
+		stubActiveRoster(owner);
+		when(studentTeamQuery.teamedStudentIds(eq(COURSE_ID))).thenReturn(Set.of());
+		// Existing team is on the SAME project we're targeting.
+		when(studentTeamQuery.myTeam(eq(owner), eq(COURSE_ID)))
+				.thenReturn(Optional.of(teamView(PROJECT_ID, owner)));
+		when(projectRepository.findById(eq(PROJECT_ID)))
+				.thenReturn(Optional.of(project(PROJECT_ID, COURSE_ID, deadline)));
+		stubOpSaveAssignsId();
+
+		UUID returned = service.registerTeam(owner, COURSE_ID, PROJECT_ID, List.of());
+
+		assertEquals(SAVED_OP_ID, returned);
+		verify(serverOperationRepository).save(any(ServerOperation.class));
+	}
+
+	@Test
+	void allowsAttachWhenTargetDeadlineUnresolvable() {
+		// If the target project's deadline can't be resolved (unknown project), there is nothing to
+		// compare, so the guard treats it as no collision and the attach is allowed.
+		UUID owner = UUID.randomUUID();
+		UUID projectA = UUID.randomUUID();
+		UUID unknownProject = UUID.randomUUID();
+		Instant deadline = Instant.parse("2030-06-01T12:00:00Z");
+
+		when(userRepository.findById(eq(owner))).thenReturn(Optional.of(user(owner, "owner", "A0")));
+		stubActiveRoster(owner);
+		when(studentTeamQuery.teamedStudentIds(eq(COURSE_ID))).thenReturn(Set.of());
+		when(studentTeamQuery.myTeam(eq(owner), eq(COURSE_ID)))
+				.thenReturn(Optional.of(teamView(projectA, owner)));
+		when(projectRepository.findById(eq(projectA)))
+				.thenReturn(Optional.of(project(projectA, COURSE_ID, deadline)));
+		// Target project is unknown -> findById empty -> deadline null -> no collision.
+		when(projectRepository.findById(eq(unknownProject))).thenReturn(Optional.empty());
+		stubOpSaveAssignsId();
+
+		UUID returned = service.registerTeam(owner, COURSE_ID, unknownProject, List.of());
+
+		assertEquals(SAVED_OP_ID, returned);
+		verify(serverOperationRepository).save(any(ServerOperation.class));
+	}
 }

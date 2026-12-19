@@ -167,6 +167,8 @@ public class StudentTeamService {
 
 		Instant targetDeadline = deadlineInCourse(targetProjectId, courseId);
 		Instant existingDeadline = deadlineInCourse(existingProjectId, courseId);
+		// If either deadline is unresolvable (unknown project, or one in another course), we
+		// cannot compare them, so we treat that as "no collision" and allow the attach.
 		if (targetDeadline != null && targetDeadline.equals(existingDeadline)) {
 			throw reject("studentTeam.deadlineCollision");
 		}
