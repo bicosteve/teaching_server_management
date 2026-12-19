@@ -254,6 +254,10 @@ public class ServerOperationService {
 					// Null-means-nobody coercion (same as IMPORT_STUDENTS): a missing
 					// provisionedLogins deactivates NOBODY, not everybody.
 					List<String> effectiveLogins = provisionedLogins != null ? provisionedLogins : List.of();
+					// One timestamp for the whole operation so every row withdrawn by THIS
+					// delete shares a single status_updated_at (the audit can group "withdrawn
+					// by op X" by timestamp; mirrors the archive/unarchive loops).
+					java.time.Instant withdrawnAt = java.time.Instant.now();
 					for (String login : effectiveLogins) {
 						User user = userRepository.findByUsername(login).orElse(null);
 						if (user == null) {
@@ -273,7 +277,7 @@ public class ServerOperationService {
 						// of who was in the course before withdrawing). Do NOT delete it.
 						enrollmentRepository.findByCourseIdAndStudentId(courseId, user.getId())
 								.ifPresent(enrollment -> {
-									enrollment.withdraw(java.time.Instant.now());
+									enrollment.withdraw(withdrawnAt);
 									enrollmentRepository.save(enrollment);
 								});
 						// Deactivate the GLOBAL account only if the student is ACTIVE in NO

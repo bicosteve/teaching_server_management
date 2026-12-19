@@ -134,9 +134,11 @@ public class StudentRowImporter {
         if (alreadyEnrolled) {
             // F17: an existing enrollment may be WITHDRAWN (the student was removed from
             // a prior CSV and has now reappeared). Reactivate the kept row so the course
-            // roster is coherent again; never create a duplicate row.
+            // roster is coherent again; never create a duplicate row. Only WITHDRAWN is
+            // reactivated — a COMPLETED row (the course was archived) must stay COMPLETED;
+            // returning the course to ACTIVE is the UNARCHIVE path's job, not an import's.
             enrollmentRepository.findByCourseIdAndStudentId(courseId, user.getId())
-                    .filter(enrollment -> enrollment.getStatus() != EnrollmentStatus.ACTIVE)
+                    .filter(enrollment -> enrollment.getStatus() == EnrollmentStatus.WITHDRAWN)
                     .ifPresent(enrollment -> {
                         enrollment.reactivate(Instant.now());
                         enrollmentRepository.save(enrollment);

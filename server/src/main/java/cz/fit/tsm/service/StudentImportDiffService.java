@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 
 import cz.fit.tsm.dto.StudentImportDiff;
 import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.repository.EnrollmentRepository;
 import cz.fit.tsm.repository.UserRepository;
@@ -43,8 +44,14 @@ public class StudentImportDiffService {
      * @return a {@link StudentImportDiff} with login strings in each bucket
      */
     public StudentImportDiff diff(UUID courseId, ParsedStudentCsv parsed) {
-        // 1. Load current roster
-        List<Enrollment> enrollments = enrollmentRepository.findByCourseId(courseId);
+        // 1. Load current roster. F17: a WITHDRAWN enrollment means the student
+        // already left THIS course (a prior import, or a deregistration), so they
+        // are NOT a roster member and must never be re-reported as "removed" — that
+        // would re-withdraw the row and clobber its status_updated_at audit stamp on
+        // every subsequent import. COMPLETED (archived) rows stay on the roster.
+        List<Enrollment> enrollments = enrollmentRepository.findByCourseId(courseId).stream()
+                .filter(e -> e.getStatus() != EnrollmentStatus.WITHDRAWN)
+                .toList();
         List<UUID> studentIds = enrollments.stream()
                 .map(Enrollment::getStudentId)
                 .toList();

@@ -190,6 +190,9 @@ public class StudentImportService {
 		// Mark removed students for removal (F5): recompute diff live against current roster
 		ParsedStudentCsv decoded = new ParsedStudentCsv(validRows, parseErrors);
 		StudentImportDiff diff = diffService.diff(courseId, decoded);
+		// One timestamp for the whole import so every row withdrawn by THIS re-import
+		// shares a single status_updated_at (consistent audit grouping).
+		java.time.Instant withdrawnAt = java.time.Instant.now();
 		for (String login : diff.removed()) {
 			userRepository.findByUsername(login).ifPresent(u -> {
 				// F17: the student left THIS course's roster. Always WITHDRAW their
@@ -200,7 +203,7 @@ public class StudentImportService {
 				// of the other course. One course letting go never affects the others.
 				enrollmentRepository.findByCourseIdAndStudentId(courseId, u.getId())
 						.ifPresent(enrollment -> {
-							enrollment.withdraw(java.time.Instant.now());
+							enrollment.withdraw(withdrawnAt);
 							enrollmentRepository.save(enrollment);
 						});
 				if (!enrollmentRepository.existsByStudentIdAndStatusAndCourseIdNot(

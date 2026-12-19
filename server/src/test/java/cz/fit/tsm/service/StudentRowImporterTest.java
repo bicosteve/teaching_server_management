@@ -149,6 +149,29 @@ class StudentRowImporterTest {
 	}
 
 	@Test
+	void reappearingStudent_withCompletedEnrollment_isNotReactivated() {
+		// S2: a COMPLETED enrollment (the course was ARCHIVED, flipping the row to
+		// COMPLETED) must NOT be flipped back to ACTIVE by a re-import. Only WITHDRAWN
+		// rows (a deliberately-dropped student reappearing) are reactivated. Returning a
+		// course to ACTIVE is the UNARCHIVE path's job, not an import's.
+		UUID studentId = UUID.randomUUID();
+		User existing = persisted(studentId, "A100", "a@x.com", "login100");
+		when(userRepository.findByAdmissionNumber("A100")).thenReturn(Optional.of(existing));
+
+		Enrollment completed = new Enrollment(COURSE_ID, studentId);
+		completed.complete(Instant.now());
+		when(enrollmentRepository.existsByCourseIdAndStudentId(COURSE_ID, studentId)).thenReturn(true);
+		when(enrollmentRepository.findByCourseIdAndStudentId(COURSE_ID, studentId))
+				.thenReturn(Optional.of(completed));
+
+		importer.importRow(COURSE_ID, row(1, "A100", "a@x.com", "login100"));
+
+		// The COMPLETED row is left untouched — never reactivated, never saved.
+		assertEquals(EnrollmentStatus.COMPLETED, completed.getStatus());
+		verify(enrollmentRepository, never()).save(completed);
+	}
+
+	@Test
 	void newAdmissionNumber_emailTakenByDifferentStudent_isError() {
 		// Email stays UNIQUE: a NEW admission_number whose email already belongs to
 		// a different student cannot be inserted, so it is reported as an error row.
