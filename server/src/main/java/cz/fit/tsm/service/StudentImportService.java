@@ -69,13 +69,14 @@ public class StudentImportService {
 	private final EnrollmentRepository enrollmentRepository;
 	private final CourseMutationGuard mutationGuard;
 	private final PendingOperationGuard pendingGuard;
+	private final StudentEmailService emailService;
 
 	public StudentImportService(StudentRowImporter rowImporter, CourseRepository courseRepository,
 			StudentCsvParser parser, ServerOperationRepository operationRepository,
 			ServerOperationCourseRepository operationCourseRepository,
 			StudentImportDiffService diffService, UserRepository userRepository,
 			EnrollmentRepository enrollmentRepository, CourseMutationGuard mutationGuard,
-			PendingOperationGuard pendingGuard) {
+			PendingOperationGuard pendingGuard, StudentEmailService emailService) {
 		this.rowImporter = rowImporter;
 		this.courseRepository = courseRepository;
 		this.parser = parser;
@@ -86,6 +87,7 @@ public class StudentImportService {
 		this.enrollmentRepository = enrollmentRepository;
 		this.mutationGuard = mutationGuard;
 		this.pendingGuard = pendingGuard;
+		this.emailService = emailService;
 	}
 
 	/**
@@ -123,7 +125,56 @@ public class StudentImportService {
 			saved.getId(), courseId, teacherId, parsed.validRows().size(), parsed.errors().size());
 
 		StudentImportDiff diff = diffService.diff(courseId, parsed);
-	return previewResponse(parsed).withDiff(diff);
+		return previewResponse(parsed).withDiff(diff);
+	}
+
+	/**
+	 * Immediate enroll (teacher owns registration): parses the reviewed CSV and
+	 * enrols every valid row RIGHT NOW — no PENDING window, no admin approval.
+	 * Records a single, already-COMPLETED {@code IMPORT_STUDENTS} operation so
+	 * admins keep an audit trail and the credentials download / F6 credential
+	 * emails (both keyed off the latest COMPLETED import) keep working. Credential
+	 * emails are sent here, best-effort, so the service owns the full
+	 * "import complete" effect exactly like the former admin-approval path.
+	 *
+	 * <p>Deliberately does NOT consult the duplicate-pending guard: with no PENDING
+	 * import there is nothing to collide with, and re-importing is idempotent via
+	 * the live diff (missing students are withdrawn, reappearing ones restored).
+	 */
+	@Transactional
+	public ImportExecutionResult enrollNow(UUID courseId, UUID teacherId, InputStream csv) {
+		cz.fit.tsm.model.Course course = courseRepository.findByIdAndTeacherId(courseId, teacherId)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+		// F12 read-only guard: reject (re-)import on an archived / mid-archive course.
+		mutationGuard.assertCourseMutable(course);
+
+		ParsedStudentCsv parsed = parser.parse(csv);
+
+		// Persist the operation first (PENDING→COMPLETED) so it carries a stable id
+		// the credential emails and the audit log can reference. The payload holds
+		// the validated rows, exactly as the approval path expects.
+		ServerOperation operation = new ServerOperation(
+				ServerOperationType.IMPORT_STUDENTS,
+				StudentImportPayload.encode(parsed),
+				ServerOperationStatus.PENDING,
+				teacherId);
+		ServerOperation saved = operationRepository.save(operation);
+		operationCourseRepository.save(new ServerOperationCourse(saved.getId(), courseId));
+
+		// Do the real enrollment work (create/update users, enroll ACTIVE, issue
+		// set-password links, withdraw-missing + restore-reappearing via the diff).
+		// null = import all valid rows (no provisioned-logins filter).
+		ImportExecutionResult result = executeApprovedInternal(courseId, saved, null);
+
+		// Record the completed import for audit + downstream features, then send the
+		// credential emails (best-effort; never throws — see sendCredentialEmails).
+		saved.markCompleted(IssuedCredentialCodec.encode(result.credentials()));
+		operationRepository.save(saved);
+		emailService.sendCredentialEmails(saved.getId(), result.credentials());
+
+		log.info("enrollNow: course={} op={} enrolled immediately created={} total={}",
+				courseId, saved.getId(), result.credentials().size(), result.response().rows().size());
+		return result;
 	}
 
 	/**

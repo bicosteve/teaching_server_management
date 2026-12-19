@@ -84,7 +84,7 @@ class StudentImportServiceTest {
 		service = new StudentImportService(rowImporter, courseRepository, new StudentCsvParser(),
 				operationRepository, operationCourseRepository, diffService, userRepositoryForImport,
 				enrollmentRepository, Mockito.mock(CourseMutationGuard.class),
-				Mockito.mock(PendingOperationGuard.class));
+				Mockito.mock(PendingOperationGuard.class), Mockito.mock(StudentEmailService.class));
 	}
 
 	private static InputStream csv(String content) {
