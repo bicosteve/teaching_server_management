@@ -20,6 +20,8 @@ import org.springframework.web.server.ResponseStatusException;
 import cz.fit.tsm.dto.ServerOperationResponse;
 import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.CourseStatus;
+import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.FirewallRules;
 import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationCourse;
@@ -252,6 +254,10 @@ public class ServerOperationService {
 					// Null-means-nobody coercion (same as IMPORT_STUDENTS): a missing
 					// provisionedLogins deactivates NOBODY, not everybody.
 					List<String> effectiveLogins = provisionedLogins != null ? provisionedLogins : List.of();
+					// One timestamp for the whole operation so every row withdrawn by THIS
+					// delete shares a single status_updated_at (the audit can group "withdrawn
+					// by op X" by timestamp; mirrors the archive/unarchive loops).
+					java.time.Instant withdrawnAt = java.time.Instant.now();
 					for (String login : effectiveLogins) {
 						User user = userRepository.findByUsername(login).orElse(null);
 						if (user == null) {
@@ -266,13 +272,24 @@ public class ServerOperationService {
 						if (!enrollmentRepository.existsByCourseIdAndStudentId(courseId, user.getId())) {
 							continue;
 						}
-						// deactivate() is GLOBAL (user INACTIVE everywhere) — the account
-						// is being removed, not merely dropped from this course. The
-						// enrollment delete below is course-scoped; a user in other courses
-						// keeps those rows but can no longer authenticate.
-						user.deactivate();
-						userRepository.save(user);
-						enrollmentRepository.deleteByCourseIdAndStudentId(courseId, user.getId());
+						// F17: this course lets go of the student. Flip THIS course's
+						// enrollment to WITHDRAWN (keep the row — it is the audit history
+						// of who was in the course before withdrawing). Do NOT delete it.
+						enrollmentRepository.findByCourseIdAndStudentId(courseId, user.getId())
+								.ifPresent(enrollment -> {
+									enrollment.withdraw(withdrawnAt);
+									enrollmentRepository.save(enrollment);
+								});
+						// Deactivate the GLOBAL account only if the student is ACTIVE in NO
+						// other course — otherwise the OS account is still needed there (so
+						// StudentDeletionView dropped the login and nothing was deleted on
+						// disk) and the user must stay able to authenticate. One course
+						// letting go never severs access to the others.
+						if (!enrollmentRepository.existsByStudentIdAndStatusAndCourseIdNot(
+								user.getId(), EnrollmentStatus.ACTIVE, courseId)) {
+							user.deactivate();
+							userRepository.save(user);
+						}
 					}
 					operation.markCompleted(result);
 				}
@@ -309,6 +326,18 @@ public class ServerOperationService {
 				if (course != null) {
 					course.archive(java.time.Instant.now());
 					courseRepository.save(course);
+					// F17: this course finished for its ACTIVE students — flip their
+					// enrollments to COMPLETED (rows kept). COMPLETED is reached ONLY
+					// via archive; it marks "done here", independent of the OS-account
+					// lock (which is cross-course-aware). Archived courses' enrollments
+					// being COMPLETED (not ACTIVE) is what auto-excludes them from the
+					// "ACTIVE in another course" checks elsewhere.
+					java.time.Instant archivedAt = java.time.Instant.now();
+					for (Enrollment enrollment : enrollmentRepository
+							.findByCourseIdAndStatus(course.getId(), EnrollmentStatus.ACTIVE)) {
+						enrollment.complete(archivedAt);
+						enrollmentRepository.save(enrollment);
+					}
 				}
 			}
 			else if (operation.getType() == ServerOperationType.UNARCHIVE_COURSE) {
@@ -319,6 +348,16 @@ public class ServerOperationService {
 				if (course != null) {
 					course.unarchive();
 					courseRepository.save(course);
+					// F17: reverse the archive's enrollment flip — COMPLETED-by-archive
+					// rows return to ACTIVE. WITHDRAWN rows (deliberate removals) are
+					// NOT touched: unarchiving does not re-enroll a student who was
+					// explicitly deregistered.
+					java.time.Instant reactivatedAt = java.time.Instant.now();
+					for (Enrollment enrollment : enrollmentRepository
+							.findByCourseIdAndStatus(course.getId(), EnrollmentStatus.COMPLETED)) {
+						enrollment.reactivate(reactivatedAt);
+						enrollmentRepository.save(enrollment);
+					}
 				}
 			}
 			else {

@@ -18,6 +18,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import cz.fit.tsm.model.Course;
+import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.CourseStatus;
 import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationCourse;
@@ -148,17 +150,25 @@ class StudentDeletionFeedbackTest {
 		when(userRepository.findByUsername("l2")).thenReturn(Optional.of(l2));
 		when(enrollmentRepository.existsByCourseIdAndStudentId(COURSE_ID, l1Id)).thenReturn(true);
 		when(enrollmentRepository.existsByCourseIdAndStudentId(COURSE_ID, l2Id)).thenReturn(true);
+		Enrollment e1 = new Enrollment(COURSE_ID, l1Id);
+		Enrollment e2 = new Enrollment(COURSE_ID, l2Id);
+		when(enrollmentRepository.findByCourseIdAndStudentId(COURSE_ID, l1Id)).thenReturn(Optional.of(e1));
+		when(enrollmentRepository.findByCourseIdAndStudentId(COURSE_ID, l2Id)).thenReturn(Optional.of(e2));
+		// l1, l2 are ACTIVE in no other course (mock default false) -> accounts deactivated.
 
 		// When: client reports only l1 and l2 actually deleted
 		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("l1", "l2"));
 
-		// Then: l1 and l2 are INACTIVE, their enrollments dropped
+		// Then: l1 and l2 accounts INACTIVE; enrollments WITHDRAWN (rows KEPT, not deleted).
 		assertEquals(UserStatus.INACTIVE, l1.getStatus());
 		assertEquals(UserStatus.INACTIVE, l2.getStatus());
 		verify(userRepository).save(l1);
 		verify(userRepository).save(l2);
-		verify(enrollmentRepository).deleteByCourseIdAndStudentId(COURSE_ID, l1Id);
-		verify(enrollmentRepository).deleteByCourseIdAndStudentId(COURSE_ID, l2Id);
+		assertEquals(EnrollmentStatus.WITHDRAWN, e1.getStatus());
+		assertEquals(EnrollmentStatus.WITHDRAWN, e2.getStatus());
+		verify(enrollmentRepository).save(e1);
+		verify(enrollmentRepository).save(e2);
+		verify(enrollmentRepository, never()).deleteByCourseIdAndStudentId(any(), any());
 
 		// l3 NOT touched — no deactivate, no save, no enrollment delete
 		assertEquals(UserStatus.MARKED_FOR_REMOVAL, l3.getStatus());
@@ -368,15 +378,19 @@ class StudentDeletionFeedbackTest {
 
 		when(userRepository.findByUsername("l1")).thenReturn(Optional.of(l1));
 		when(enrollmentRepository.existsByCourseIdAndStudentId(COURSE_ID, l1Id)).thenReturn(true);
+		Enrollment e1 = new Enrollment(COURSE_ID, l1Id);
+		when(enrollmentRepository.findByCourseIdAndStudentId(COURSE_ID, l1Id)).thenReturn(Optional.of(e1));
 		when(userRepository.findByUsername("l2")).thenThrow(new RuntimeException("boom"));
 
 		// When: client reports all three
 		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("l1", "l2", "l3"));
 
-		// Then: l1 deactivated + enrollment dropped (committed despite failure)
+		// Then: l1 deactivated + enrollment WITHDRAWN (committed despite failure; row kept)
 		assertEquals(UserStatus.INACTIVE, l1.getStatus());
 		verify(userRepository).save(l1);
-		verify(enrollmentRepository).deleteByCourseIdAndStudentId(COURSE_ID, l1Id);
+		assertEquals(EnrollmentStatus.WITHDRAWN, e1.getStatus());
+		verify(enrollmentRepository).save(e1);
+		verify(enrollmentRepository, never()).deleteByCourseIdAndStudentId(any(), any());
 
 		// l2 never saved (it threw), l3 never reached
 		verify(userRepository, never()).findByUsername("l3");

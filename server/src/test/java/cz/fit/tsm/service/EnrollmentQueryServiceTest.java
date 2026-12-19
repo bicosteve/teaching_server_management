@@ -18,9 +18,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.web.server.ResponseStatusException;
 
-import cz.fit.tsm.dto.UserResponse;
+import cz.fit.tsm.dto.RosterEntry;
 import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
@@ -57,10 +58,23 @@ class EnrollmentQueryServiceTest {
 		.thenReturn(Optional.of(Mockito.mock(Course.class)));
 	}
 
-	private static User student(String username, String email) {
-		return new User("First", "Last", email,
+	private static void setId(User u, UUID id) {
+		try {
+			java.lang.reflect.Field f = User.class.getDeclaredField("id");
+			f.setAccessible(true);
+			f.set(u, id);
+		}
+		catch (ReflectiveOperationException e) {
+			throw new RuntimeException(e);
+		}
+	}
+
+	private static User student(UUID id, String username, String email) {
+		User u = new User("First", "Last", email,
 		"$2a$10$oldhasholdhasholdhasholdhasholdhasholdhasholdha",
 		UserRole.STUDENT, username, UserStatus.ACTIVE);
+		setId(u, id);
+		return u;
 	}
 
 	private static UserPrincipal principal(UserRole role) {
@@ -79,13 +93,47 @@ class EnrollmentQueryServiceTest {
 		.thenReturn(List.of(new Enrollment(COURSE_ID, s1), new Enrollment(COURSE_ID, s2)));
 		// Return users out of username order to prove the service sorts them.
 		when(userRepository.findAllById(any()))
-		.thenReturn(List.of(student("zoe", "zoe@x.com"), student("alice", "alice@x.com")));
+		.thenReturn(List.of(student(s1, "zoe", "zoe@x.com"), student(s2, "alice", "alice@x.com")));
 
-		List<UserResponse> roster = service.listEnrolled(COURSE_ID, TEACHER_ID);
+		List<RosterEntry> roster = service.listEnrolled(COURSE_ID, TEACHER_ID);
 
 		assertEquals(2, roster.size());
 		assertEquals("alice", roster.get(0).username());
 		assertEquals("zoe", roster.get(1).username());
+		// Default (ACTIVE) enrollments surface ACTIVE in the roster tag.
+		assertEquals(EnrollmentStatus.ACTIVE, roster.get(0).enrollmentStatus());
+	}
+
+	@Test
+	void listEnrolled_surfacesEnrollmentStatus_andOmitsWithdrawn() {
+		// F17: the roster shows the per-COURSE enrollment status. A WITHDRAWN
+		// enrollment (student left THIS course) is omitted; ACTIVE and COMPLETED
+		// rows are shown with their enrollment status for the tag.
+		UUID active = UUID.randomUUID();
+		UUID completed = UUID.randomUUID();
+		UUID withdrawn = UUID.randomUUID();
+
+		Enrollment eActive = new Enrollment(COURSE_ID, active);
+		Enrollment eCompleted = new Enrollment(COURSE_ID, completed);
+		eCompleted.complete(java.time.Instant.now());
+		Enrollment eWithdrawn = new Enrollment(COURSE_ID, withdrawn);
+		eWithdrawn.withdraw(java.time.Instant.now());
+		when(enrollmentRepository.findByCourseId(COURSE_ID))
+				.thenReturn(List.of(eActive, eCompleted, eWithdrawn));
+		when(userRepository.findAllById(any())).thenReturn(List.of(
+				student(active, "aaa", "aaa@x.com"),
+				student(completed, "bbb", "bbb@x.com"),
+				student(withdrawn, "ccc", "ccc@x.com")));
+
+		List<RosterEntry> roster = service.listEnrolled(COURSE_ID, TEACHER_ID);
+
+		// WITHDRAWN "ccc" is omitted; ACTIVE + COMPLETED are shown with their status.
+		assertEquals(2, roster.size());
+		assertEquals("aaa", roster.get(0).username());
+		assertEquals(EnrollmentStatus.ACTIVE, roster.get(0).enrollmentStatus());
+		assertEquals("bbb", roster.get(1).username());
+		assertEquals(EnrollmentStatus.COMPLETED, roster.get(1).enrollmentStatus());
+		assertTrue(roster.stream().noneMatch(r -> "ccc".equals(r.username())));
 	}
 
 	@Test
@@ -93,7 +141,7 @@ class EnrollmentQueryServiceTest {
 		// Review Focus: a course with no enrolments yields an empty list, not an error.
 		when(enrollmentRepository.findByCourseId(COURSE_ID)).thenReturn(List.of());
 
-		List<UserResponse> roster = service.listEnrolled(COURSE_ID, TEACHER_ID);
+		List<RosterEntry> roster = service.listEnrolled(COURSE_ID, TEACHER_ID);
 
 		assertTrue(roster.isEmpty());
 	}
@@ -119,9 +167,9 @@ class EnrollmentQueryServiceTest {
 		when(enrollmentRepository.findByCourseId(COURSE_ID))
 		.thenReturn(List.of(new Enrollment(COURSE_ID, s1), new Enrollment(COURSE_ID, s2)));
 		when(userRepository.findAllById(any()))
-		.thenReturn(List.of(student("zoe", "zoe@x.com"), student("alice", "alice@x.com")));
+		.thenReturn(List.of(student(s1, "zoe", "zoe@x.com"), student(s2, "alice", "alice@x.com")));
 
-		List<UserResponse> roster = service.listEnrolledReadable(ta, COURSE_ID);
+		List<RosterEntry> roster = service.listEnrolledReadable(ta, COURSE_ID);
 
 		assertEquals(2, roster.size());
 		assertEquals("alice", roster.get(0).username());
@@ -135,7 +183,7 @@ class EnrollmentQueryServiceTest {
 		UserPrincipal ta = principal(UserRole.TA);
 		when(assistantScopeService.canRead(ta, COURSE_ID)).thenReturn(false);
 
-		List<UserResponse> roster = service.listEnrolledReadable(ta, COURSE_ID);
+		List<RosterEntry> roster = service.listEnrolledReadable(ta, COURSE_ID);
 
 		assertTrue(roster.isEmpty());
 		// findByCourseId must NOT be called when canRead returns false
@@ -155,9 +203,9 @@ class EnrollmentQueryServiceTest {
 		when(enrollmentRepository.findByCourseId(COURSE_ID))
 		.thenReturn(List.of(new Enrollment(COURSE_ID, s1)));
 		when(userRepository.findAllById(any()))
-		.thenReturn(List.of(student("alice", "alice@x.com")));
+		.thenReturn(List.of(student(s1, "alice", "alice@x.com")));
 
-		List<UserResponse> roster = service.listEnrolledReadable(teacher, COURSE_ID);
+		List<RosterEntry> roster = service.listEnrolledReadable(teacher, COURSE_ID);
 
 		assertEquals(1, roster.size());
 		assertEquals("alice", roster.get(0).username());
@@ -167,14 +215,14 @@ class EnrollmentQueryServiceTest {
 
 	@Test
 	void listEnrolledReadable_nullPrincipal_empty() {
-		List<UserResponse> roster = service.listEnrolledReadable(null, COURSE_ID);
+		List<RosterEntry> roster = service.listEnrolledReadable(null, COURSE_ID);
 		assertTrue(roster.isEmpty());
 	}
 
 	@Test
 	void listEnrolledReadable_student_empty() {
 		UserPrincipal student = principal(UserRole.STUDENT);
-		List<UserResponse> roster = service.listEnrolledReadable(student, COURSE_ID);
+		List<RosterEntry> roster = service.listEnrolledReadable(student, COURSE_ID);
 		assertTrue(roster.isEmpty());
 	}
 }

@@ -3,6 +3,7 @@ package cz.fit.tsm.service;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Optional;
+import java.time.Instant;
 import java.util.UUID;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -14,6 +15,7 @@ import cz.fit.tsm.dto.ImportOutcome;
 import cz.fit.tsm.dto.IssuedCredential;
 import cz.fit.tsm.dto.StudentImportRowOutcome;
 import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.PasswordResetToken;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserRole;
@@ -130,6 +132,17 @@ public class StudentRowImporter {
 
         boolean alreadyEnrolled = enrollmentRepository.existsByCourseIdAndStudentId(courseId, user.getId());
         if (alreadyEnrolled) {
+            // F17: an existing enrollment may be WITHDRAWN (the student was removed from
+            // a prior CSV and has now reappeared). Reactivate the kept row so the course
+            // roster is coherent again; never create a duplicate row. Only WITHDRAWN is
+            // reactivated — a COMPLETED row (the course was archived) must stay COMPLETED;
+            // returning the course to ACTIVE is the UNARCHIVE path's job, not an import's.
+            enrollmentRepository.findByCourseIdAndStudentId(courseId, user.getId())
+                    .filter(enrollment -> enrollment.getStatus() == EnrollmentStatus.WITHDRAWN)
+                    .ifPresent(enrollment -> {
+                        enrollment.reactivate(Instant.now());
+                        enrollmentRepository.save(enrollment);
+                    });
             return new ImportRowResult(
                     new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.UPDATED_ALREADY_ENROLLED,
                             "f1.import.row.updatedAlreadyEnrolled", row.login()),

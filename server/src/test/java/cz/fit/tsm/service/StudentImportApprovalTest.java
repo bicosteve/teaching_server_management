@@ -29,6 +29,8 @@ import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.repository.CourseRepository;
+import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.repository.EnrollmentRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationProjectRepository;
@@ -85,6 +87,7 @@ class StudentImportApprovalTest {
 		service = new StudentImportService(rowImporter, Mockito.mock(CourseRepository.class),
 			new StudentCsvParser(), Mockito.mock(ServerOperationRepository.class), operationCourseRepository,
 			diffService, userRepositoryForApproval,
+			enrollmentRepository,
 				org.mockito.Mockito.mock(CourseMutationGuard.class));
 	}
 
@@ -274,6 +277,48 @@ class StudentImportApprovalTest {
 		verify(userRepositoryForApproval, never()).deleteById(any());
 		verify(enrollmentRepository, never()).delete(any());
 		verify(enrollmentRepository, never()).deleteById(any());
+	}
+
+	@Test
+	void executeApproved_removedStudentActiveInAnotherCourse_withdrawsNotMarkedForRemoval() {
+		// F17 origin fix: a student dropped from THIS course's CSV but still ACTIVE
+		// in another course must NOT be globally MARKED_FOR_REMOVAL (that would lock
+		// them out of the other course). Instead this course's enrollment is
+		// WITHDRAWN and the account stays ACTIVE.
+		User removedStudent = existing("A777", "both@x.com", "bothLogin");
+		UUID bothId = UUID.randomUUID();
+		setId(removedStudent, bothId);
+		when(userRepositoryForApproval.findByUsername("bothLogin"))
+				.thenReturn(Optional.of(removedStudent));
+
+		StudentImportDiff diffWithRemoved = new StudentImportDiff(
+				List.of(),
+				List.of("bothLogin"),
+				List.of(),
+				List.of());
+		when(diffService.diff(any(), any())).thenReturn(diffWithRemoved);
+
+		// bothLogin is ACTIVE in ANOTHER course.
+		when(enrollmentRepository.existsByStudentIdAndStatusAndCourseIdNot(
+				bothId, EnrollmentStatus.ACTIVE, COURSE_ID)).thenReturn(true);
+		// This course's enrollment row (to be withdrawn).
+		Enrollment here = new Enrollment(COURSE_ID, bothId);
+		when(enrollmentRepository.findByCourseIdAndStudentId(COURSE_ID, bothId))
+				.thenReturn(Optional.of(here));
+
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+				new ParsedStudentRow(1, "Ann", "Lee", "A100", "ann@x.com", "ann", "2024")), List.of());
+
+		service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+
+		// Account stays ACTIVE — NOT marked for removal.
+		assertEquals(UserStatus.ACTIVE, removedStudent.getStatus());
+		verify(userRepositoryForApproval, never())
+				.save(argThat(u -> u.getStatus() == UserStatus.MARKED_FOR_REMOVAL));
+		// This course's enrollment is WITHDRAWN (row kept).
+		assertEquals(EnrollmentStatus.WITHDRAWN, here.getStatus());
+		verify(enrollmentRepository).save(here);
+		verify(enrollmentRepository, never()).delete(any());
 	}
 
 	@Test

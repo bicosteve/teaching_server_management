@@ -2,15 +2,19 @@ package cz.fit.tsm.service;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import cz.fit.tsm.dto.UserResponse;
+import cz.fit.tsm.dto.RosterEntry;
 import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.repository.CourseRepository;
 import cz.fit.tsm.repository.EnrollmentRepository;
@@ -46,7 +50,7 @@ public class EnrollmentQueryService {
 	* when the course has no enrolments.
 	*/
 	@Transactional(readOnly = true)
-	public List<UserResponse> listEnrolled(UUID courseId, UUID teacherId) {
+	public List<RosterEntry> listEnrolled(UUID courseId, UUID teacherId) {
 		courseRepository.findByIdAndTeacherId(courseId, teacherId)
 		.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
 
@@ -62,7 +66,7 @@ public class EnrollmentQueryService {
 	* cleanly rather than throwing an error page).
 	*/
 	@Transactional(readOnly = true)
-	public List<UserResponse> listEnrolledReadable(UserPrincipal principal, UUID courseId) {
+	public List<RosterEntry> listEnrolledReadable(UserPrincipal principal, UUID courseId) {
 		if (principal == null || principal.getRole() == null) {
 			return List.of();
 		}
@@ -79,16 +83,21 @@ public class EnrollmentQueryService {
 	}
 
 	/** Fetches and sorts the enrolled students for a course (no owner check). */
-	private List<UserResponse> rosterOf(UUID courseId) {
-		List<UUID> studentIds = enrollmentRepository.findByCourseId(courseId).stream()
-		.map(Enrollment::getStudentId)
-		.toList();
-		if (studentIds.isEmpty()) {
+	private List<RosterEntry> rosterOf(UUID courseId) {
+		// F17: each enrollment carries a per-course status. Build a student -> status
+		// map, then join it onto the User records. WITHDRAWN students (left THIS
+		// course) are omitted from the roster; ACTIVE and COMPLETED are shown with
+		// their enrollment status so the roster tag reflects the per-course state.
+		Map<UUID, EnrollmentStatus> statusByStudent = enrollmentRepository.findByCourseId(courseId).stream()
+		.filter(e -> e.getStatus() != EnrollmentStatus.WITHDRAWN)
+		.collect(Collectors.toMap(Enrollment::getStudentId, Enrollment::getStatus, (a, b) -> a));
+		if (statusByStudent.isEmpty()) {
 			return List.of();
 		}
-		return userRepository.findAllById(studentIds).stream()
-		.map(UserResponse::from)
-		.sorted(Comparator.comparing(UserResponse::username,
+		return userRepository.findAllById(statusByStudent.keySet()).stream()
+		.filter(user -> statusByStudent.containsKey(user.getId()))
+		.map(user -> RosterEntry.of(user, statusByStudent.get(user.getId())))
+		.sorted(Comparator.comparing(RosterEntry::username,
 		Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
 		.toList();
 	}

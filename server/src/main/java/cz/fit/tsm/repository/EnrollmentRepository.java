@@ -1,17 +1,31 @@
 package cz.fit.tsm.repository;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.EnrollmentStatus;
 
 public interface EnrollmentRepository extends JpaRepository<Enrollment, UUID> {
 
-    boolean existsByCourseIdAndStudentId(UUID courseId, UUID studentId);
+	boolean existsByCourseIdAndStudentId(UUID courseId, UUID studentId);
 
-void deleteByCourseIdAndStudentId(UUID courseId, UUID studentId);
+	void deleteByCourseIdAndStudentId(UUID courseId, UUID studentId);
 
-    List<Enrollment> findByCourseId(UUID courseId);
+	List<Enrollment> findByCourseId(UUID courseId);
+
+	Optional<Enrollment> findByCourseIdAndStudentId(UUID courseId, UUID studentId);
+
+	List<Enrollment> findByCourseIdAndStatus(UUID courseId, EnrollmentStatus status);
+
+	/**
+	 * F17: is this student in a given status in some course OTHER than the one
+	 * named? Used with {@code status = ACTIVE} to answer "is the OS account still
+	 * needed elsewhere?" so one course letting go never locks/deletes an account
+	 * another course still needs.
+	 */
+	boolean existsByStudentIdAndStatusAndCourseIdNot(UUID studentId, EnrollmentStatus status, UUID courseId);
 }

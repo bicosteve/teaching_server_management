@@ -23,6 +23,7 @@ import cz.fit.tsm.dto.IssuedCredential;
 import cz.fit.tsm.dto.StudentImportDiff;
 import cz.fit.tsm.dto.StudentCsvPreviewRow;
 import cz.fit.tsm.dto.StudentImportResultResponse;
+import cz.fit.tsm.dto.RosterEntry;
 import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.faces.common.Messages;
@@ -145,7 +146,7 @@ public class TeacherStudentBean implements Serializable {
 	 * fresh from the database on each render so it never depends on a transient
 	 * import summary. Empty when no course is selected.
 	 */
-	public List<UserResponse> getEnrolledStudents() {
+	public List<RosterEntry> getEnrolledStudents() {
 		CourseResponse course = courseBean.getSelectedCourse();
 		if (course == null) {
 			return List.of();
@@ -253,9 +254,9 @@ public class TeacherStudentBean implements Serializable {
 	 * The enrolled students who are currently marked for removal (derived from
 	 * the live roster - no separate query).
 	 */
-	public List<UserResponse> getMarkedStudents() {
+	public List<RosterEntry> getMarkedStudents() {
 		return getEnrolledStudents().stream()
-			.filter(s -> s.status() == UserStatus.MARKED_FOR_REMOVAL)
+			.filter(s -> s.accountStatus() == UserStatus.MARKED_FOR_REMOVAL)
 			.toList();
 	}
 	
@@ -280,7 +281,7 @@ public class TeacherStudentBean implements Serializable {
 			return;
 		}
 		List<String> markedLogins = getMarkedStudents().stream()
-			.map(UserResponse::username)
+			.map(RosterEntry::username)
 			.toList();
 		try {
 			studentAccountDeletionService.requestDeletion(course.id(), user.id(), markedLogins);

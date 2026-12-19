@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 
 import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.repository.CourseRepository;
@@ -62,6 +63,11 @@ public class CourseArchiveView {
 		List<String> activeLogins = studentIds.isEmpty() ? List.of()
 				: userRepository.findAllById(studentIds).stream()
 						.filter(u -> u.getStatus() == UserStatus.ACTIVE)
+						// F17: do NOT lock a student still ACTIVE in another course —
+						// their account is needed there, so archiving THIS course must
+						// not disable them. (Only students ACTIVE nowhere else are locked.)
+						.filter(u -> !enrollmentRepository.existsByStudentIdAndStatusAndCourseIdNot(
+								u.getId(), EnrollmentStatus.ACTIVE, courseId))
 						.map(User::getUsername)
 						.toList();
 

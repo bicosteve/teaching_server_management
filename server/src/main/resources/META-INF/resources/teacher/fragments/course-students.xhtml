@@ -187,8 +187,9 @@
 					title="#{student.email()}">#{student.email()}</span>
 			</p:column>
 			<p:column headerText="#{msg['f1.roster.col.status']}" style="width:15%">
-				<p:tag value="#{student.status()}"
-					severity="#{student.status().name() eq 'ACTIVE' ? 'success' : 'warning'}"/>
+				<p:tag value="#{msg['f1.roster.status.'.concat(student.enrollmentStatus().name())]}"
+					severity="#{student.enrollmentStatus().name() eq 'ACTIVE' ? 'success'
+						: (student.enrollmentStatus().name() eq 'COMPLETED' ? 'info' : 'warning')}"/>
 			</p:column>
 		</p:dataTable>
 	</p:card>

@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS enrollments (
 	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 	course_id UUID NOT NULL REFERENCES courses (id),
 	student_id UUID NOT NULL REFERENCES users (id),
+	status VARCHAR NOT NULL DEFAULT 'ACTIVE',
+	status_updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	UNIQUE (course_id, student_id)
 );
 

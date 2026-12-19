@@ -13,6 +13,7 @@ import org.mockito.Mockito;
 
 import cz.fit.tsm.dto.StudentImportDiff;
 import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
@@ -89,6 +90,40 @@ class StudentImportDiffServiceTest {
         assertEquals(List.of("cy"), diff.added());
         assertEquals(List.of("bo"), diff.removed());
         assertEquals(List.of(), diff.changed());
+        assertEquals(List.of("al"), diff.unchanged());
+    }
+
+    // -- F17: a previously-WITHDRAWN student is no longer a roster member --
+
+    @Test
+    void diff_withdrawnStudentAbsentFromCsv_notReportedAsRemoved() {
+        // S1: a student WITHDRAWN in a prior import, still absent from the new CSV,
+        // must NOT be re-reported as "removed" — otherwise each import re-withdraws
+        // the row and clobbers its status_updated_at audit timestamp. WITHDRAWN
+        // students are not on the roster, so they cannot be "removed" again.
+        UUID active = UUID.randomUUID();
+        UUID withdrawn = UUID.randomUUID();
+        User al = student("A100", "al", "Al", "Novak", "al@fit.cvut.cz", "2022");
+
+        Enrollment eActive = new Enrollment(COURSE_ID, active);
+        Enrollment eWithdrawn = new Enrollment(COURSE_ID, withdrawn);
+        eWithdrawn.withdraw(java.time.Instant.now());
+        when(enrollmentRepository.findByCourseId(COURSE_ID))
+                .thenReturn(List.of(eActive, eWithdrawn));
+        // The service must pass only the ACTIVE student's id to findAllById once
+        // WITHDRAWN rows are filtered out of the roster — mock the real semantics
+        // (bo is NOT fetched because he is no longer a roster member).
+        when(userRepository.findAllById(List.of(active)))
+                .thenReturn(List.of(al));
+
+        // CSV contains only the ACTIVE student (A100). The WITHDRAWN "bo" is absent,
+        // but must NOT appear in removed.
+        ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+                row("Al", "Novak", "A100", "al@fit.cvut.cz", "al", "2022")), List.of());
+
+        StudentImportDiff diff = service.diff(COURSE_ID, parsed);
+
+        assertEquals(List.of(), diff.removed());
         assertEquals(List.of("al"), diff.unchanged());
     }
 

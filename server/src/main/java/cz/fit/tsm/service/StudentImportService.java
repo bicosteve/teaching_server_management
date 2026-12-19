@@ -31,6 +31,8 @@ import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.service.StudentRowImporter.ImportRowResult;
 import cz.fit.tsm.dto.StudentImportDiff;
 import cz.fit.tsm.model.UserStatus;
+import cz.fit.tsm.model.EnrollmentStatus;
+import cz.fit.tsm.repository.EnrollmentRepository;
 import cz.fit.tsm.service.StudentImportDiffService;
 import cz.fit.tsm.service.csv.ParsedStudentCsv;
 import cz.fit.tsm.service.csv.ParsedStudentRow;
@@ -64,13 +66,14 @@ public class StudentImportService {
 	private final ServerOperationCourseRepository operationCourseRepository;
 	private final StudentImportDiffService diffService;
 	private final UserRepository userRepository;
+	private final EnrollmentRepository enrollmentRepository;
 	private final CourseMutationGuard mutationGuard;
 
 	public StudentImportService(StudentRowImporter rowImporter, CourseRepository courseRepository,
 			StudentCsvParser parser, ServerOperationRepository operationRepository,
 			ServerOperationCourseRepository operationCourseRepository,
 			StudentImportDiffService diffService, UserRepository userRepository,
-			CourseMutationGuard mutationGuard) {
+			EnrollmentRepository enrollmentRepository, CourseMutationGuard mutationGuard) {
 		this.rowImporter = rowImporter;
 		this.courseRepository = courseRepository;
 		this.parser = parser;
@@ -78,6 +81,7 @@ public class StudentImportService {
 		this.operationCourseRepository = operationCourseRepository;
 		this.diffService = diffService;
 		this.userRepository = userRepository;
+		this.enrollmentRepository = enrollmentRepository;
 		this.mutationGuard = mutationGuard;
 	}
 
@@ -186,10 +190,27 @@ public class StudentImportService {
 		// Mark removed students for removal (F5): recompute diff live against current roster
 		ParsedStudentCsv decoded = new ParsedStudentCsv(validRows, parseErrors);
 		StudentImportDiff diff = diffService.diff(courseId, decoded);
+		// One timestamp for the whole import so every row withdrawn by THIS re-import
+		// shares a single status_updated_at (consistent audit grouping).
+		java.time.Instant withdrawnAt = java.time.Instant.now();
 		for (String login : diff.removed()) {
 			userRepository.findByUsername(login).ifPresent(u -> {
-				u.markForRemoval();
-				userRepository.save(u);
+				// F17: the student left THIS course's roster. Always WITHDRAW their
+				// enrollment here (keeping the row as history). Only mark the GLOBAL
+				// account for removal when the student is ACTIVE in NO other course —
+				// otherwise their OS account is still needed there, so marking them
+				// (which blocks authentication everywhere) would wrongly lock them out
+				// of the other course. One course letting go never affects the others.
+				enrollmentRepository.findByCourseIdAndStudentId(courseId, u.getId())
+						.ifPresent(enrollment -> {
+							enrollment.withdraw(withdrawnAt);
+							enrollmentRepository.save(enrollment);
+						});
+				if (!enrollmentRepository.existsByStudentIdAndStatusAndCourseIdNot(
+						u.getId(), EnrollmentStatus.ACTIVE, courseId)) {
+					u.markForRemoval();
+					userRepository.save(u);
+				}
 			});
 		}
 
