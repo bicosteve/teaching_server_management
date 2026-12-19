@@ -13,6 +13,8 @@ public interface CourseRepository extends JpaRepository<Course, UUID> {
 
 	List<Course> findByTeacherIdAndArchivedAtIsNullOrderByNameAsc(UUID teacherId);
 
+	List<Course> findByTeacherIdAndArchivedAtIsNotNullOrderByNameAsc(UUID teacherId);
+
 	Optional<Course> findByIdAndTeacherId(UUID id, UUID teacherId);
 
 	boolean existsByNameAndAcademicYear(String name, String academicYear);
