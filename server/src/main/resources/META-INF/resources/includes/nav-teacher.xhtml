@@ -9,6 +9,10 @@
 		action="#{teacherNavBean.showRequests}" update="appNav appContent" process="@this"
 		rendered="#{!teacherNavBean.courseContext}"
 		styleClass="w-full justify-content-start #{teacherNavBean.requestsActive ? '' : 'ui-button-outlined'}"/>
+	<p:commandButton value="#{msg['nav.archivedCourses']}" icon="pi pi-box"
+		action="#{teacherNavBean.showArchivedCourses}" update="appNav appContent" process="@this"
+		rendered="#{!teacherNavBean.courseContext}"
+		styleClass="w-full justify-content-start #{teacherNavBean.archivedCoursesActive ? '' : 'ui-button-outlined'}"/>
 
 	<p:commandButton value="#{msg['teacher.course.back']}" icon="pi pi-arrow-left"
 		action="#{teacherNavBean.showCourses}" update="appNav appContent" process="@this"

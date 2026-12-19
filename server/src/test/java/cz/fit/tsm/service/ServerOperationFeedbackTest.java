@@ -98,7 +98,8 @@ class ServerOperationFeedbackTest {
 			null,
 			null,
 			Mockito.mock(AuditService.class),
-				Mockito.mock(StudentEmailService.class));
+				Mockito.mock(StudentEmailService.class),
+				Mockito.mock(CourseArchiveView.class));
 	}
 
 	private ServerOperation approvedCreateCourseOp() {
@@ -452,5 +453,124 @@ class ServerOperationFeedbackTest {
 		assertEquals(ServerOperationStatus.REJECTED, op.getStatus());
 		assertEquals(CourseStatus.SYNCED, course.getStatus());
 		verify(courseRepository, never()).save(any(Course.class));
+	}
+
+	// ---- F12 archive/unarchive completion hook + feedback-time read-only guard ----
+
+	private ServerOperation approvedOp(ServerOperationType type) {
+		ServerOperation op = new ServerOperation(type, Map.of(), ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+		return op;
+	}
+
+	/** ARCHIVE_COURSE success stamps archived_at on the linked course. */
+	@Test
+	void archiveCourse_success_stampsArchivedAt() {
+		ServerOperation op = approvedOp(ServerOperationType.ARCHIVE_COURSE);
+		Course course = new Course(UUID.randomUUID(), "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		setIdViaReflection(course, COURSE_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+
+		service.reportExecutionFeedback(OP_ID, true, "2 account(s) locked", List.of("xnovak01", "xsvo02"));
+
+		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+		assertEquals(true, course.isArchived());
+		verify(courseRepository).save(course);
+	}
+
+	/** ARCHIVE_COURSE failure leaves archived_at null (course stays in the active list). */
+	@Test
+	void archiveCourse_failure_leavesArchivedAtNull() {
+		ServerOperation op = approvedOp(ServerOperationType.ARCHIVE_COURSE);
+		Course course = new Course(UUID.randomUUID(), "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		setIdViaReflection(course, COURSE_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+
+		service.reportExecutionFeedback(OP_ID, false, "usermod failed", List.of());
+
+		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
+		assertEquals(false, course.isArchived());
+		verify(courseRepository, never()).save(any(Course.class));
+	}
+
+	/** UNARCHIVE_COURSE success clears archived_at on the linked course. */
+	@Test
+	void unarchiveCourse_success_clearsArchivedAt() {
+		ServerOperation op = approvedOp(ServerOperationType.UNARCHIVE_COURSE);
+		Course course = new Course(UUID.randomUUID(), "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		setIdViaReflection(course, COURSE_ID);
+		course.archive(java.time.Instant.now());
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+
+		service.reportExecutionFeedback(OP_ID, true, "2 account(s) unlocked", List.of("xnovak01", "xsvo02"));
+
+		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+		assertEquals(false, course.isArchived());
+		verify(courseRepository).save(course);
+	}
+
+	/** Approving an ARCHIVE_COURSE op must NOT touch the linked course's status. */
+	@Test
+	void archiveCourse_approve_leavesCourseStatusUnchanged() {
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.ARCHIVE_COURSE, Map.of(),
+				ServerOperationStatus.PENDING, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+		Course course = new Course(UUID.randomUUID(), "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		setIdViaReflection(course, COURSE_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+
+		service.approve(OP_ID, ADMIN_ID);
+
+		assertEquals(ServerOperationStatus.APPROVED, op.getStatus());
+		assertEquals(CourseStatus.SYNCED, course.getStatus());
+		verify(courseRepository, never()).save(any(Course.class));
+	}
+
+	/**
+	 * Review Focus #3: a mutating op (DELETE_STUDENTS) reported against an
+	 * already-archived course must be skipped — NOT applied — closing the race
+	 * where an op was approved just before the course archived. The student must
+	 * not be deactivated and the enrollment must not be deleted.
+	 */
+	@Test
+	void mutatingOp_againstArchivedCourse_isSkipped_noMutation() {
+		ServerOperation op = approvedOp(ServerOperationType.DELETE_STUDENTS);
+		Course course = new Course(UUID.randomUUID(), "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		setIdViaReflection(course, COURSE_ID);
+		course.archive(java.time.Instant.now()); // already archived
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+
+		service.reportExecutionFeedback(OP_ID, true, "deleted", List.of("xgone01"));
+
+		// Must NOT have deactivated anyone or deleted enrollments.
+		verify(userRepository, never()).save(any());
+		verify(enrollmentRepository, never()).deleteByCourseIdAndStudentId(any(), any());
+		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
 	}
 }

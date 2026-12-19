@@ -9,6 +9,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -46,7 +47,8 @@ class CourseServiceTest {
 				mock(ServerOperationRepository.class),
 				mock(ServerOperationCourseRepository.class),
 				mock(ServerOperationService.class),
-				assistantScopeService);
+				assistantScopeService,
+				Mockito.mock(CourseMutationGuard.class));
 	}
 
 	// --- TEACHER: unchanged owner query ---

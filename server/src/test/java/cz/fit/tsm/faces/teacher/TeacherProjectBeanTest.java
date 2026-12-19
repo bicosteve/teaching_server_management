@@ -82,7 +82,7 @@ class TeacherProjectBeanTest {
 
     private TeacherCourseBean selectedCourse() {
         TeacherCourseBean courseBean = mock(TeacherCourseBean.class);
-        CourseResponse course = new CourseResponse(courseId, "X", "desc", "2026/2027", CourseStatus.APPROVED);
+        CourseResponse course = new CourseResponse(courseId, "X", "desc", "2026/2027", CourseStatus.APPROVED, false);
         when(courseBean.getSelectedCourse()).thenReturn(course);
         return courseBean;
     }

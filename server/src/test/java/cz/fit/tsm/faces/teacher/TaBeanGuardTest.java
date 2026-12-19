@@ -166,7 +166,7 @@ class TaBeanGuardTest {
         void teacherSaveCourse_allowed() throws Exception {
             seedCurrentUser();
             seedSelectedCourse();
-            CourseResponse updated = new CourseResponse(UUID.randomUUID(), "Updated", "desc", "2025/2026", null);
+            CourseResponse updated = new CourseResponse(UUID.randomUUID(), "Updated", "desc", "2025/2026", null, false);
             when(courseService.updateCourse(any(UUID.class), any(UUID.class), any(CreateCourseRequest.class)))
                     .thenReturn(updated);
 
@@ -192,7 +192,7 @@ class TaBeanGuardTest {
         }
 
         private void seedSelectedCourse() throws Exception {
-            CourseResponse course = new CourseResponse(TEST_COURSE_ID, "Test", "desc", "2025/2026", CourseStatus.APPROVED);
+            CourseResponse course = new CourseResponse(TEST_COURSE_ID, "Test", "desc", "2025/2026", CourseStatus.APPROVED, false);
             java.lang.reflect.Field field = TeacherCourseBean.class.getDeclaredField("selectedCourse");
             field.setAccessible(true);
             // Unwrap the Spring AOP proxy to set the field on the target
@@ -252,6 +252,6 @@ class BeanGuardConfig {
     @Bean
     TeacherCourseBean teacherCourseBean(CourseService cs, HomeBean hb, TeacherNavBean n, AssistantScopeService ass,
             FolderProvisioningService fps, SubmissionScanService sss, SubmissionStatusView ssv) {
-        return new TeacherCourseBean(cs, hb, n, ass, fps, sss, ssv);
+        return new TeacherCourseBean(cs, hb, n, ass, fps, sss, ssv, org.mockito.Mockito.mock(cz.fit.tsm.service.CourseArchiveService.class));
     }
 }

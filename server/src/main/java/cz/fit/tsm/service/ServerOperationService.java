@@ -53,6 +53,7 @@ public class ServerOperationService {
 	private final StudentDeletionView studentDeletionView;
 	private final FolderProvisioningView folderProvisioningView;
 	private final SubmissionScanView submissionScanView;
+	private final CourseArchiveView courseArchiveView;
 	private final EnrollmentRepository enrollmentRepository;
 	private final ServerOperationTeamRepository serverOperationTeamRepository;
 	private final FirewallRulesRepository firewallRulesRepository;
@@ -74,7 +75,8 @@ public class ServerOperationService {
 			ServerOperationTeamRepository serverOperationTeamRepository,
 			FirewallRulesRepository firewallRulesRepository,
 			AuditService auditService,
-			StudentEmailService studentEmailService) {
+			StudentEmailService studentEmailService,
+			CourseArchiveView courseArchiveView) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
 		this.serverOperationProjectRepository = serverOperationProjectRepository;
@@ -91,6 +93,7 @@ public class ServerOperationService {
 		this.firewallRulesRepository = firewallRulesRepository;
 		this.auditService = auditService;
 		this.studentEmailService = studentEmailService;
+		this.courseArchiveView = courseArchiveView;
 	}
 
 	@Transactional(readOnly = true)
@@ -167,7 +170,9 @@ public class ServerOperationService {
 	 */
 	private static boolean ownsCourseStatus(ServerOperationType type) {
 		return type != ServerOperationType.PROVISION_FOLDERS
-				&& type != ServerOperationType.SCAN_SUBMISSIONS;
+				&& type != ServerOperationType.SCAN_SUBMISSIONS
+				&& type != ServerOperationType.ARCHIVE_COURSE
+				&& type != ServerOperationType.UNARCHIVE_COURSE;
 	}
 
 	@Transactional
@@ -175,6 +180,17 @@ public class ServerOperationService {
 		ServerOperation operation = require(operationId);
 		assertApproved(operation);
 		String result = blankToNull(executionResult);
+		// F12 feedback-time read-only guard (Review Focus #3): a mutating op that was
+		// approved just BEFORE its course was archived must not be applied to the now-
+		// archived course. Record it failed/skipped instead of mutating. The ARCHIVE/
+		// UNARCHIVE ops themselves are of course exempt (they ARE the archive).
+		if (success && mutatesCourseState(operation.getType()) && linkedCourseArchived(operationId)) {
+			operation.markFailed("operation.skipped.courseArchived");
+			serverOperationRepository.save(operation);
+			log.warn("reportExecutionFeedback: skipped mutating op={} type={} — course is archived",
+					operationId, operation.getType());
+			return get(operationId);
+		}
 		if (success) {
 			if (operation.getType() == ServerOperationType.IMPORT_STUDENTS) {
 				try {
@@ -284,6 +300,27 @@ public class ServerOperationService {
 				operation.markCompleted(result);
 				applyFirewallWriteStatus(operation, "WRITTEN");
 			}
+			else if (operation.getType() == ServerOperationType.ARCHIVE_COURSE) {
+				// F12: the client confirmed the student accounts are locked. Only now
+				// does the course leave the active list — stamp archived_at. Does NOT
+				// own course status (excluded from ownsCourseStatus).
+				operation.markCompleted(result);
+				Course course = linkedCourse(operationId);
+				if (course != null) {
+					course.archive(java.time.Instant.now());
+					courseRepository.save(course);
+				}
+			}
+			else if (operation.getType() == ServerOperationType.UNARCHIVE_COURSE) {
+				// F12 mirror: accounts unlocked — clear archived_at so the course
+				// returns to the active list.
+				operation.markCompleted(result);
+				Course course = linkedCourse(operationId);
+				if (course != null) {
+					course.unarchive();
+					courseRepository.save(course);
+				}
+			}
 			else {
 				operation.markCompleted(result);
 				applySuccessfulExecution(operation);
@@ -299,6 +336,13 @@ public class ServerOperationService {
 			// (no course status); the teacher can re-save to re-enqueue.
 			operation.markFailed(result);
 			applyFirewallWriteStatus(operation, "FAILED");
+		}
+		else if (operation.getType() == ServerOperationType.ARCHIVE_COURSE
+				|| operation.getType() == ServerOperationType.UNARCHIVE_COURSE) {
+			// F12 failure: the (un)lock did not complete. Mark FAILED and leave the
+			// course's archived_at exactly as it was — do NOT touch course status.
+			// The teacher re-runs (idempotent) to retry any stragglers.
+			operation.markFailed(result);
 		}
 		else {
 			operation.markFailed(result);
@@ -417,6 +461,7 @@ public class ServerOperationService {
 		Map<UUID, Map<String, Object>> deletionProvisioning = loadDeletionProvisioning(operations);
 		Map<UUID, Map<String, Object>> folderProvisioning = loadFolderProvisioning(operations);
 		Map<UUID, Map<String, Object>> submissionScan = loadSubmissionScan(operations);
+		Map<UUID, Map<String, Object>> archiveProvisioning = loadArchiveProvisioning(operations);
 		return operations.stream()
 				.map(op -> ServerOperationResponse.from(
 						op,
@@ -427,7 +472,8 @@ public class ServerOperationService {
 						teamProvisioning.get(op.getId()),
 						deletionProvisioning.get(op.getId()),
 						folderProvisioning.get(op.getId()),
-						submissionScan.get(op.getId())))
+						submissionScan.get(op.getId()),
+						archiveProvisioning.get(op.getId())))
 				.toList();
 	}
 
@@ -464,6 +510,38 @@ public class ServerOperationService {
 				.map(ServerOperationCourse::getCourseId)
 				.flatMap(courseId -> courseRepository.findByIdAndTeacherId(courseId, requesterId))
 				.orElse(null);
+	}
+
+	/** True if the op's linked course exists and is archived (F12 read-only guard). */
+	private boolean linkedCourseArchived(UUID operationId) {
+		Course course = linkedCourse(operationId);
+		return course != null && course.isArchived();
+	}
+
+	/**
+	 * Op types whose feedback mutates the linked <em>course's</em> state and so
+	 * must be skipped (feedback-time read-only guard, §6.9 layer 2) when the
+	 * linked course is archived. These are exactly the types that link a
+	 * {@code ServerOperationCourse} — {@link #linkedCourseArchived} resolves the
+	 * course through that link.
+	 *
+	 * <p>The ARCHIVE_COURSE / UNARCHIVE_COURSE ops are deliberately NOT here —
+	 * they are the archive itself.
+	 *
+	 * <p>WRITE_FIREWALL_RULES is also NOT here: a firewall op links a
+	 * <em>team</em> ({@code ServerOperationTeam}), not a course, so
+	 * {@code linkedCourseArchived} could never resolve its course and this guard
+	 * would silently no-op for it — a false sense of coverage. Firewall writes on
+	 * an archived course are instead refused at request time by
+	 * {@link CourseMutationGuard} (layer 1, in {@code FirewallRuleService}). The
+	 * only residual window — an already-APPROVED firewall op whose course is
+	 * archived before its feedback arrives — merely flips the team's
+	 * {@code last_write_status}; no student/account data is mutated.
+	 */
+	private static boolean mutatesCourseState(ServerOperationType type) {
+		return type == ServerOperationType.IMPORT_STUDENTS
+				|| type == ServerOperationType.DELETE_STUDENTS
+				|| type == ServerOperationType.PROVISION_FOLDERS;
 	}
 
 	private boolean hasOtherPendingOps(UUID courseId, UUID excludedOperationId) {
@@ -591,6 +669,39 @@ public class ServerOperationService {
 				continue;
 			}
 			Map<String, Object> block = folderProvisioningView.build(courseId);
+			if (block != null) {
+				result.put(op.getId(), block);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Resolves the ARCHIVE_COURSE/UNARCHIVE_COURSE provisioning block per operation
+	 * LIVE from the DB (course-linked), delegating the PII-free ACTIVE-enrolled
+	 * login resolution to {@link CourseArchiveView}. Mirrors loadFolderProvisioning.
+	 */
+	private Map<UUID, Map<String, Object>> loadArchiveProvisioning(Collection<ServerOperation> operations) {
+		List<ServerOperation> archiveOps = operations.stream()
+				.filter(op -> op.getType() == ServerOperationType.ARCHIVE_COURSE
+						|| op.getType() == ServerOperationType.UNARCHIVE_COURSE)
+				.toList();
+		if (archiveOps.isEmpty()) {
+			return Map.of();
+		}
+		Map<UUID, UUID> courseByOperation = serverOperationCourseRepository
+				.findAllByOperationIdIn(archiveOps.stream().map(ServerOperation::getId).toList()).stream()
+				.collect(Collectors.toMap(
+						ServerOperationCourse::getOperationId,
+						ServerOperationCourse::getCourseId,
+						(left, right) -> left));
+		Map<UUID, Map<String, Object>> result = new java.util.LinkedHashMap<>();
+		for (ServerOperation op : archiveOps) {
+			UUID courseId = courseByOperation.get(op.getId());
+			if (courseId == null) {
+				continue;
+			}
+			Map<String, Object> block = courseArchiveView.build(courseId);
 			if (block != null) {
 				result.put(op.getId(), block);
 			}

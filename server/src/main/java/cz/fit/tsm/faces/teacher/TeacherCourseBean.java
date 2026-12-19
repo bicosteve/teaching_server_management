@@ -24,6 +24,7 @@ import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.security.UserPrincipal;
 import cz.fit.tsm.service.AssistantScopeService;
+import cz.fit.tsm.service.CourseArchiveService;
 import cz.fit.tsm.service.CourseService;
 import cz.fit.tsm.service.FolderProvisioningService;
 import cz.fit.tsm.service.SubmissionScanService;
@@ -45,6 +46,7 @@ public class TeacherCourseBean implements Serializable {
 	private final FolderProvisioningService folderProvisioningService;
 	private final SubmissionScanService submissionScanService;
 	private final SubmissionStatusView submissionStatusView;
+	private final CourseArchiveService courseArchiveService;
 
 	private String editId;
 	private String name;
@@ -62,7 +64,8 @@ public class TeacherCourseBean implements Serializable {
 			AssistantScopeService assistantScopeService,
 			FolderProvisioningService folderProvisioningService,
 			SubmissionScanService submissionScanService,
-			SubmissionStatusView submissionStatusView) {
+			SubmissionStatusView submissionStatusView,
+			CourseArchiveService courseArchiveService) {
 		this.courseService = courseService;
 		this.homeBean = homeBean;
 		this.nav = nav;
@@ -70,6 +73,7 @@ public class TeacherCourseBean implements Serializable {
 		this.folderProvisioningService = folderProvisioningService;
 		this.submissionScanService = submissionScanService;
 		this.submissionStatusView = submissionStatusView;
+		this.courseArchiveService = courseArchiveService;
 		reloadCourses();
 		prepareCreate();
 	}
@@ -196,6 +200,63 @@ public class TeacherCourseBean implements Serializable {
 			Messages.error(ex.getReason() != null ? ex.getReason()
 					: Messages.get("teacher.course.provisionFailed"));
 		}
+	}
+
+	@PreAuthorize("hasRole('TEACHER')")
+	public void archiveCourse() {
+		UserResponse user = homeBean.getCurrentUser();
+		if (user == null || selectedCourse == null) {
+			Messages.errorKey("teacher.course.forbidden");
+			return;
+		}
+		try {
+			CourseArchiveService.ArchiveRequestResult result =
+					courseArchiveService.requestArchive(selectedCourse.id(), user.id());
+			if (result == CourseArchiveService.ArchiveRequestResult.FLIPPED) {
+				Messages.infoKey("teacher.course.archivedNow");
+				prepareCreate();
+				nav.showCourses();
+			}
+			else {
+				Messages.infoKey("teacher.course.archiveRequested");
+			}
+		}
+		catch (ResponseStatusException ex) {
+			Messages.error(ex.getReason() != null ? ex.getReason()
+					: Messages.get("teacher.course.archiveFailed"));
+		}
+	}
+
+	@PreAuthorize("hasRole('TEACHER')")
+	public void unarchiveCourse(UUID courseId) {
+		UserResponse user = homeBean.getCurrentUser();
+		if (user == null) {
+			Messages.errorKey("teacher.course.forbidden");
+			return;
+		}
+		try {
+			CourseArchiveService.ArchiveRequestResult result =
+					courseArchiveService.requestUnarchive(courseId, user.id());
+			if (result == CourseArchiveService.ArchiveRequestResult.FLIPPED) {
+				Messages.infoKey("teacher.course.unarchivedNow");
+			}
+			else {
+				Messages.infoKey("teacher.course.unarchiveRequested");
+			}
+		}
+		catch (ResponseStatusException ex) {
+			Messages.error(ex.getReason() != null ? ex.getReason()
+					: Messages.get("teacher.course.unarchiveFailed"));
+		}
+	}
+
+	/** Archived courses owned by the current teacher (empty for TA / anonymous). */
+	public List<CourseResponse> getArchivedCourses() {
+		UserResponse user = homeBean.getCurrentUser();
+		if (user == null || user.role() != UserRole.TEACHER) {
+			return List.of();
+		}
+		return courseService.listArchivedCourses(user.id());
 	}
 
 	@PreAuthorize("hasRole('TEACHER')")

@@ -46,11 +46,13 @@ public class FirewallRuleService {
 	private final FirewallRulesRepository firewallRulesRepository;
 	private final ServerOperationRepository operationRepository;
 	private final ServerOperationTeamRepository operationTeamRepository;
+	private final CourseMutationGuard mutationGuard;
 
 	public FirewallRuleService(FirewallRuleValidator validator, TeamRepository teamRepository,
 			ProjectRepository projectRepository, CourseRepository courseRepository,
 			FirewallRulesRepository firewallRulesRepository, ServerOperationRepository operationRepository,
-			ServerOperationTeamRepository operationTeamRepository) {
+			ServerOperationTeamRepository operationTeamRepository,
+			CourseMutationGuard mutationGuard) {
 		this.validator = validator;
 		this.teamRepository = teamRepository;
 		this.projectRepository = projectRepository;
@@ -58,6 +60,7 @@ public class FirewallRuleService {
 		this.firewallRulesRepository = firewallRulesRepository;
 		this.operationRepository = operationRepository;
 		this.operationTeamRepository = operationTeamRepository;
+		this.mutationGuard = mutationGuard;
 	}
 
 	@Transactional
@@ -68,6 +71,8 @@ public class FirewallRuleService {
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project not found"));
 		Course course = courseRepository.findByIdAndTeacherId(project.getCourseId(), teacherId)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+		// F12 read-only guard: reject firewall-rule writes on an archived / mid-archive course.
+		mutationGuard.assertCourseMutable(course);
 
 		FirewallRuleValidator.ValidationResult iptablesResult = validator.validateIptables(iptablesRules);
 		if (!iptablesResult.valid()) {

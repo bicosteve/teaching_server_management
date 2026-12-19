@@ -10,7 +10,8 @@ public record CourseResponse(
 		String name,
 		String description,
 		String academicYear,
-		CourseStatus status) {
+		CourseStatus status,
+		boolean archived) {
 
 	public static CourseResponse from(Course course) {
 		return new CourseResponse(
@@ -18,7 +19,8 @@ public record CourseResponse(
 				course.getName(),
 				course.getDescription(),
 				course.getAcademicYear(),
-				course.getStatus());
+				course.getStatus(),
+				course.isArchived());
 	}
 
 	public String statusSeverity() {

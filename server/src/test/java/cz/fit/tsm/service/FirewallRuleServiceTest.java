@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.mockito.ArgumentCaptor;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -41,7 +42,8 @@ class FirewallRuleServiceTest {
 
 	private final FirewallRuleService service = new FirewallRuleService(validator, teamRepository,
 			projectRepository, courseRepository, firewallRulesRepository, operationRepository,
-			operationTeamRepository);
+			operationTeamRepository,
+				Mockito.mock(CourseMutationGuard.class));
 
 	private UUID wireOwnedTeam(UUID teacherId) {
 		UUID teamId = UUID.randomUUID();

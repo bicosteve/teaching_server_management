@@ -84,7 +84,8 @@ class StudentImportApprovalTest {
 			userRepository, enrollmentRepository, passwordEncoder, tokenService);
 		service = new StudentImportService(rowImporter, Mockito.mock(CourseRepository.class),
 			new StudentCsvParser(), Mockito.mock(ServerOperationRepository.class), operationCourseRepository,
-			diffService, userRepositoryForApproval);
+			diffService, userRepositoryForApproval,
+				org.mockito.Mockito.mock(CourseMutationGuard.class));
 	}
 
 	private ServerOperation pendingImportOp(ParsedStudentCsv parsed) {
@@ -200,7 +201,8 @@ class StudentImportApprovalTest {
 				opRepo, opCourseRepo, opProjectRepo, courseRepo, userRepo, importService, teamImportService,
 				teamProvisioningView, studentDeletionView, folderProvisioningView, submissionScanView, enrollmentRepo,
 				null, null, org.mockito.Mockito.mock(AuditService.class),
-				org.mockito.Mockito.mock(StudentEmailService.class));
+				org.mockito.Mockito.mock(StudentEmailService.class),
+				org.mockito.Mockito.mock(CourseArchiveView.class));
 
 		svc.approve(opId, adminId);
 
