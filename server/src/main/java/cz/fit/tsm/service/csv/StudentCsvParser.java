@@ -21,6 +21,8 @@ import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 import org.springframework.stereotype.Component;
 
+import cz.fit.tsm.validation.StudentLogin;
+
 /**
  * Parses and validates a student import CSV.
  *
@@ -75,7 +77,8 @@ public class StudentCsvParser {
 	 * group-name constraints used by the client so logins can safely feed
 	 * {@code useradd} later (N3 — injection safety).
 	 */
-	private static final Pattern LOGIN_PATTERN = Pattern.compile("^[a-z_][a-z0-9_-]{0,31}$");
+	// Login validation lives in the shared cz.fit.tsm.validation.StudentLogin so the
+	// F18 SSH-recovery endpoint reuses the exact same grammar (DRY, N3). See isValidLogin.
 
 	/** Conservative email syntax check: a local part, '@', a dotted domain. */
 	private static final Pattern EMAIL_PATTERN =
@@ -194,7 +197,7 @@ public class StudentCsvParser {
 	}
 
 	public static boolean isValidLogin(String login) {
-		return login != null && LOGIN_PATTERN.matcher(login).matches();
+		return StudentLogin.matches(login);
 	}
 
 	public static boolean isValidEmail(String email) {
