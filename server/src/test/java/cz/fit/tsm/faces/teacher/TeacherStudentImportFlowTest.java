@@ -105,17 +105,42 @@ class TeacherStudentImportFlowTest {
 		when(previewService.preview(any(InputStream.class))).thenReturn(
 				List.of(new StudentCsvPreviewRow(1, "A", "B", "A1", "a@x.com", "a", "2024", false, null)));
 
+		when(importService.enrollNow(eq(courseId), any(UUID.class), any(InputStream.class)))
+				.thenReturn(new StudentImportService.ImportExecutionResult(
+						cz.fit.tsm.dto.StudentImportResultResponse.from(List.of()), List.of()));
+
 		TeacherStudentBean bean = newBean();
 		runWithFaces(() -> bean.handlePreviewUpload(uploadEvent(CSV)));
 
 		// preview is shown and nothing committed yet
 		assertThat(bean.isHasPreview()).isTrue();
-		verify(importService, never()).requestImport(any(), any(), any());
+		verify(importService, never()).enrollNow(any(), any(), any());
 
-		// register commits the stashed bytes to THIS course
+		// register enrols the stashed bytes into THIS course IMMEDIATELY
 		runWithFaces(bean::register);
-		verify(importService).requestImport(eq(courseId), any(UUID.class), any(InputStream.class));
+		verify(importService).enrollNow(eq(courseId), any(UUID.class), any(InputStream.class));
 		// preview cleared after a successful register
+		assertThat(bean.isHasPreview()).isFalse();
+	}
+
+	@Test
+	void register_enrollsImmediately_notQueuedForApproval() {
+		UUID courseId = UUID.randomUUID();
+		selectCourseAndUser(courseId);
+		when(previewService.preview(any(InputStream.class))).thenReturn(
+				List.of(new StudentCsvPreviewRow(1, "A", "B", "A1", "a@x.com", "a", "2024", false, null)));
+		when(importService.enrollNow(any(), any(), any()))
+				.thenReturn(new StudentImportService.ImportExecutionResult(
+						cz.fit.tsm.dto.StudentImportResultResponse.from(List.of()), List.of()));
+
+		TeacherStudentBean bean = newBean();
+		runWithFaces(() -> bean.handlePreviewUpload(uploadEvent(CSV)));
+		runWithFaces(bean::register);
+
+		// Immediate enroll — enrollNow was called, requestImport (the old
+		// admin-approval path) was NOT.
+		verify(importService).enrollNow(eq(courseId), any(UUID.class), any(InputStream.class));
+		verify(importService, never()).requestImport(any(), any(), any());
 		assertThat(bean.isHasPreview()).isFalse();
 	}
 
@@ -133,13 +158,13 @@ class TeacherStudentImportFlowTest {
 		runWithFaces(bean::cancelPreview);
 
 		assertThat(bean.isHasPreview()).isFalse();
-		verify(importService, never()).requestImport(any(), any(), any());
+		verify(importService, never()).enrollNow(any(), any(), any());
 	}
 
 	@Test
 	void register_withNoPreview_commitsNothing() {
 		TeacherStudentBean bean = newBean();
 		runWithFaces(bean::register);
-		verify(importService, never()).requestImport(any(), any(), any());
+		verify(importService, never()).enrollNow(any(), any(), any());
 	}
 }
