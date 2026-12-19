@@ -64,7 +64,7 @@ class TaAccessControlTest {
 
     @Test
     void teacherCanPost_2xx() throws Exception {
-        CourseResponse dto = new CourseResponse(UUID.randomUUID(), "Test Course", "desc", "2025/2026", null);
+        CourseResponse dto = new CourseResponse(UUID.randomUUID(), "Test Course", "desc", "2025/2026", null, false);
         when(courseService.requestCourse(any(UUID.class), any(CreateCourseRequest.class))).thenReturn(dto);
 
         mockMvc.perform(post("/api/teacher/courses")
@@ -86,7 +86,7 @@ class TaAccessControlTest {
     @Test
     void taGet_200_returnsAssignedCourses() throws Exception {
         UUID courseId = UUID.randomUUID();
-        CourseResponse assignedCourse = new CourseResponse(courseId, "TA Course", "desc", "2025/2026", null);
+        CourseResponse assignedCourse = new CourseResponse(courseId, "TA Course", "desc", "2025/2026", null, false);
         when(courseService.listReadableCourses(any(UserPrincipal.class))).thenReturn(List.of(assignedCourse));
 
         mockMvc.perform(get("/api/teacher/courses")

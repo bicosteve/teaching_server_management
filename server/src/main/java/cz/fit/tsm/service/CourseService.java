@@ -89,6 +89,13 @@ public class CourseService {
 	}
 
 	@Transactional(readOnly = true)
+	public List<CourseResponse> listArchivedCourses(UUID teacherId) {
+		return courseRepository.findByTeacherIdAndArchivedAtIsNotNullOrderByNameAsc(teacherId).stream()
+				.map(CourseResponse::from)
+				.toList();
+	}
+
+	@Transactional(readOnly = true)
 	public List<CourseResponse> listReadableCourses(UserPrincipal principal) {
 		if (principal == null) {
 			return List.of();

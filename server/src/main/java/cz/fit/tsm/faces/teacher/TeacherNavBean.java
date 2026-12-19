@@ -21,6 +21,7 @@ public class TeacherNavBean implements Serializable {
 
 	public enum View {
 		COURSES("/teacher/fragments/courses.xhtml"),
+		ARCHIVED_COURSES("/teacher/fragments/archived-courses.xhtml"),
 		REQUESTS("/teacher/fragments/requests.xhtml"),
 		COURSE_FORM("/teacher/fragments/course-form.xhtml"),
 		COURSE_PROJECTS("/teacher/fragments/course-projects.xhtml"),
@@ -68,6 +69,10 @@ public class TeacherNavBean implements Serializable {
 		return view == View.REQUESTS || (view == View.COURSE_FORM && courses.isEditMode());
 	}
 
+	public boolean isArchivedCoursesActive() {
+		return view == View.ARCHIVED_COURSES;
+	}
+
 	public boolean isProjectsActive() {
 		return view == View.COURSE_PROJECTS;
 	}
@@ -93,6 +98,11 @@ public class TeacherNavBean implements Serializable {
 	public String showRequests() {
 		requests.reload();
 		view = View.REQUESTS;
+		return teacherHomeIfAway();
+	}
+
+	public String showArchivedCourses() {
+		view = View.ARCHIVED_COURSES;
 		return teacherHomeIfAway();
 	}
 

@@ -17,6 +17,7 @@ import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.model.CourseStatus;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.service.AssistantScopeService;
+import cz.fit.tsm.service.CourseArchiveService;
 import cz.fit.tsm.service.CourseService;
 import cz.fit.tsm.service.FolderProvisioningService;
 import cz.fit.tsm.service.SubmissionScanService;
@@ -54,20 +55,20 @@ class TeacherCourseBeanTest {
 			AssistantScopeService ass) {
 		return new TeacherCourseBean(courseService, homeBean, nav, ass,
 				mock(FolderProvisioningService.class), mock(SubmissionScanService.class),
-				mock(SubmissionStatusView.class));
+				mock(SubmissionStatusView.class), mock(CourseArchiveService.class));
 	}
 
 	private TeacherCourseBean newBean(CourseService courseService, HomeBean homeBean, TeacherNavBean nav,
 			AssistantScopeService ass, FolderProvisioningService folderProvisioningService) {
 		return new TeacherCourseBean(courseService, homeBean, nav, ass, folderProvisioningService,
-				mock(SubmissionScanService.class), mock(SubmissionStatusView.class));
+				mock(SubmissionScanService.class), mock(SubmissionStatusView.class), mock(CourseArchiveService.class));
 	}
 
 	private TeacherCourseBean newBean(CourseService courseService, HomeBean homeBean, TeacherNavBean nav,
 			AssistantScopeService ass, FolderProvisioningService folderProvisioningService,
 			SubmissionScanService submissionScanService, SubmissionStatusView submissionStatusView) {
 		return new TeacherCourseBean(courseService, homeBean, nav, ass, folderProvisioningService,
-				submissionScanService, submissionStatusView);
+				submissionScanService, submissionStatusView, mock(CourseArchiveService.class));
 	}
 
 	// --- isReadOnly() ---
@@ -152,7 +153,7 @@ class TeacherCourseBeanTest {
 
 		CourseResponse mockResponse = new CourseResponse(
 				courseX, "X", "desc", "2026/2027",
-				CourseStatus.APPROVED);
+				CourseStatus.APPROVED, false);
 		CourseService courseService = mock(CourseService.class);
 		when(courseService.getReadableCourse(taPrincipal, courseX)).thenReturn(mockResponse);
 
@@ -186,7 +187,7 @@ class TeacherCourseBeanTest {
 		when(scopeService.canRead(principal, courseId)).thenReturn(true);
 
 		CourseResponse managed = new CourseResponse(
-				courseId, "PA1", "desc", "2026/2027", CourseStatus.SYNCED);
+				courseId, "PA1", "desc", "2026/2027", CourseStatus.SYNCED, false);
 		CourseService courseService = mock(CourseService.class);
 		when(courseService.getReadableCourse(principal, courseId)).thenReturn(managed);
 
@@ -223,7 +224,7 @@ class TeacherCourseBeanTest {
 		when(scopeService.canRead(principal, courseId)).thenReturn(true);
 
 		CourseResponse managed = new CourseResponse(
-				courseId, "PA1", "desc", "2026/2027", CourseStatus.SYNCED);
+				courseId, "PA1", "desc", "2026/2027", CourseStatus.SYNCED, false);
 		CourseService courseService = mock(CourseService.class);
 		when(courseService.getReadableCourse(principal, courseId)).thenReturn(managed);
 

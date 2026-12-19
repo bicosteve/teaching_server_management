@@ -43,7 +43,7 @@ class TeacherStudentEmailLogTest {
 		when(homeBean.getCurrentUser()).thenReturn(
 				new UserResponse(teacherId, "T", "T", "t@x.com", "teach", null, null, null));
 		when(courseBean.getSelectedCourse()).thenReturn(
-				new CourseResponse(courseId, "C", "D", "2024", CourseStatus.APPROVED));
+				new CourseResponse(courseId, "C", "D", "2024", CourseStatus.APPROVED, false));
 		return new TeacherStudentBean(
 				importService,
 				Mockito.mock(EnrollmentQueryService.class),

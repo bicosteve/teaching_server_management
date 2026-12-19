@@ -84,7 +84,7 @@ class TeacherStudentBeanTest {
 		UserResponse teacher = new UserResponse(teacherId, "Teacher", "User", "t@x.com",
 				"teacher", UserRole.TEACHER, UserStatus.ACTIVE, now);
 		CourseResponse course = new CourseResponse(courseId, "Test Course", "desc", "2024/2025",
-				cz.fit.tsm.model.CourseStatus.SYNCED);
+				cz.fit.tsm.model.CourseStatus.SYNCED, false);
 
 		UserResponse marked1 = new UserResponse(UUID.randomUUID(), "Marked", "One", "m1@x.com",
 				"markedLogin1", UserRole.STUDENT, UserStatus.MARKED_FOR_REMOVAL, now);

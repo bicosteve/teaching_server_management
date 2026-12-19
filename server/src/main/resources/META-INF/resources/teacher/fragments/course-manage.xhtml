@@ -27,12 +27,20 @@
 				<p:commandButton value="#{msg['teacher.course.save']}" icon="pi pi-check"
 					action="#{teacherCourseBean.saveManagedCourse}"
 					update=":appShell:appNav :appShell:appContent" process="@form"
-					rendered="#{not teacherCourseBean.readOnly}"/>
+					rendered="#{not teacherCourseBean.readOnly and not teacherCourseBean.selectedCourse.archived}"/>
 				<p:commandButton value="#{msg['teacher.course.provisionFolders']}" icon="pi pi-folder-open"
 					action="#{teacherCourseBean.provisionFolders}"
 					update=":appShell:appContent" process="@this"
 					styleClass="ui-button-outlined"
-					rendered="#{not teacherCourseBean.readOnly}"/>
+					rendered="#{not teacherCourseBean.readOnly and not teacherCourseBean.selectedCourse.archived}"/>
+				<p:commandButton value="#{msg['teacher.course.archive']}" icon="pi pi-box"
+					action="#{teacherCourseBean.archiveCourse}"
+					update=":appShell:appNav :appShell:appContent" process="@this"
+					styleClass="ui-button-outlined"
+					rendered="#{not teacherCourseBean.readOnly and not teacherCourseBean.selectedCourse.archived}">
+					<p:confirm header="#{msg['teacher.course.archiveConfirmHeader']}"
+						message="#{msg['teacher.course.archiveConfirm']}" icon="pi pi-exclamation-triangle"/>
+				</p:commandButton>
 				<p:commandButton value="#{msg['teacher.course.cancel']}" icon="pi pi-times"
 					action="#{teacherCourseBean.cancelManage}"
 					update=":appShell:appNav :appShell:appContent" process="@this" immediate="true"
@@ -41,7 +49,7 @@
 					action="#{teacherCourseBean.removeManagedCourse}"
 					update=":appShell:appNav :appShell:appContent" process="@this"
 					styleClass="ui-button-danger"
-					rendered="#{not teacherCourseBean.readOnly}">
+					rendered="#{not teacherCourseBean.readOnly and not teacherCourseBean.selectedCourse.archived}">
 					<p:confirm header="#{msg['teacher.course.removeConfirmHeader']}"
 						message="#{msg['teacher.course.removeConfirm']}" icon="pi pi-exclamation-triangle"/>
 				</p:commandButton>

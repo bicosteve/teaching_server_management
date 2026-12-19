@@ -1,0 +1,37 @@
+<ui:composition xmlns="http://www.w3.org/1999/xhtml"
+                xmlns:ui="jakarta.faces.facelets"
+                xmlns:p="http://primefaces.org/ui">
+    <p:messages id="archivedCoursesMessages" showDetail="false" closable="true" styleClass="mb-3"/>
+    <ui:include src="/includes/page-header.xhtml">
+        <ui:param name="title" value="#{msg['teacher.course.archivedListTitle']}"/>
+        <ui:param name="subtitle" value="#{msg['teacher.course.archivedListSubtitle']}"/>
+    </ui:include>
+
+    <p class="m-0 text-sm font-normal text-color-secondary"
+       rendered="#{empty teacherCourseBean.archivedCourses}">#{msg['teacher.course.archivedEmpty']}</p>
+
+    <div class="grid" rendered="#{not empty teacherCourseBean.archivedCourses}">
+        <ui:repeat value="#{teacherCourseBean.archivedCourses}" var="course">
+            <div class="col-12 sm:col-6 lg:col-4 xl:col-3">
+                <p:card styleClass="h-full">
+                    <div class="flex align-items-center justify-content-between gap-2 mb-1">
+                        <span class="text-lg font-medium line-height-2 m-0">#{course.name()}</span>
+                        <p:tag value="#{msg['teacher.course.archive']}" severity="secondary" icon="pi pi-box"/>
+                    </div>
+                    <div class="text-sm font-normal text-color-secondary line-height-2 m-0 mb-3">
+                        #{course.academicYear()}
+                    </div>
+                    <p class="m-0 mb-3 text-sm font-normal text-color-secondary white-space-nowrap overflow-hidden text-overflow-ellipsis"
+                       title="#{markdownBean.plain(course.description())}">
+                        #{empty course.description() ? msg['teacher.course.noDescription'] : markdownBean.plain(course.description())}
+                    </p>
+                    <p:commandButton value="#{msg['teacher.course.unarchive']}" icon="pi pi-undo"
+                                     action="#{teacherCourseBean.unarchiveCourse(course.id())}"
+                                     update=":appShell:appNav :appShell:appContent" process="@this"
+                                     styleClass="ui-button-sm ui-button-outlined"
+                                     rendered="#{not teacherCourseBean.readOnly}"/>
+                </p:card>
+            </div>
+        </ui:repeat>
+    </div>
+</ui:composition>
