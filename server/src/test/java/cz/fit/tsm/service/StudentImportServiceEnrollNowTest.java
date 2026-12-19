@@ -128,4 +128,77 @@ class StudentImportServiceEnrollNowTest {
 		// The duplicate-pending guard is NEVER consulted for an immediate enroll.
 		verifyNoInteractions(pendingGuard);
 	}
+
+	@Test
+	void enrollNow_emptyCsv_completesWithNoCredentials() {
+		// Header only: zero valid rows, zero errors.
+		String file = "first_name,last_name,admission_number,school_email,since_when\n";
+
+		StudentImportService.ImportExecutionResult result =
+				service.enrollNow(COURSE_ID, TEACHER_ID, csv(file));
+
+		assertEquals(0, result.credentials().size());
+		assertEquals(0, result.response().pending());
+
+		// The op is still recorded COMPLETED (audit trail even for an empty import).
+		ArgumentCaptor<ServerOperation> op = ArgumentCaptor.forClass(ServerOperation.class);
+		verify(operationRepository, Mockito.atLeastOnce()).save(op.capture());
+		assertEquals(ServerOperationStatus.COMPLETED, op.getValue().getStatus());
+	}
+
+	@Test
+	void enrollNow_oneRowThrows_otherRowsStillEnroll_opCompleted() {
+		// Make the FIRST student's save blow up; the batch must survive — the second
+		// row still enrols, and the import still completes (per-row isolation).
+		when(userRepository.save(org.mockito.ArgumentMatchers.argThat(
+				u -> u != null && "Sam".equals(u.getFirstName()))))
+				.thenThrow(new RuntimeException("boom"));
+
+		String file = """
+				first_name,last_name,admission_number,school_email,since_when
+				Sam,Student,A100,sam@example.com,2024
+				Pat,Pupil,A101,pat@example.com,2023
+				""";
+
+		StudentImportService.ImportExecutionResult result =
+				service.enrollNow(COURSE_ID, TEACHER_ID, csv(file));
+
+		assertEquals(1, result.response().errors());
+		assertEquals(1, result.credentials().size());
+
+		ArgumentCaptor<ServerOperation> op = ArgumentCaptor.forClass(ServerOperation.class);
+		verify(operationRepository, Mockito.atLeastOnce()).save(op.capture());
+		assertEquals(ServerOperationStatus.COMPLETED, op.getValue().getStatus());
+	}
+
+	@Test
+	void enrollNow_reimport_withdrawsStudentsMissingFromCsv() {
+		// The live diff reports one roster student absent from the new CSV. The
+		// re-import must WITHDRAW their enrollment (kept as history), exactly as
+		// the former admin-approval path did.
+		UUID goneStudentId = UUID.randomUUID();
+		cz.fit.tsm.model.User gone = Mockito.mock(cz.fit.tsm.model.User.class);
+		when(gone.getId()).thenReturn(goneStudentId);
+		when(diffService.diff(any(), any()))
+				.thenReturn(new StudentImportDiff(List.of(), List.of("gonestudent"), List.of(), List.of()));
+		// The diff-removal loop uses the service's import-level userRepository.
+		when(userRepositoryForImport.findByUsername("gonestudent")).thenReturn(Optional.of(gone));
+		cz.fit.tsm.model.Enrollment goneEnrollment =
+				new cz.fit.tsm.model.Enrollment(COURSE_ID, goneStudentId);
+		when(enrollmentRepository.findByCourseIdAndStudentId(COURSE_ID, goneStudentId))
+				.thenReturn(Optional.of(goneEnrollment));
+		when(enrollmentRepository.existsByStudentIdAndStatusAndCourseIdNot(
+				any(), any(), any())).thenReturn(false);
+
+		String file = """
+				first_name,last_name,admission_number,school_email,since_when
+				Sam,Student,A100,sam@example.com,2024
+				""";
+
+		service.enrollNow(COURSE_ID, TEACHER_ID, csv(file));
+
+		// The absent student's enrollment is withdrawn and saved.
+		verify(enrollmentRepository).save(org.mockito.ArgumentMatchers.argThat(
+				e -> e.getStatus() == cz.fit.tsm.model.EnrollmentStatus.WITHDRAWN));
+	}
 }
