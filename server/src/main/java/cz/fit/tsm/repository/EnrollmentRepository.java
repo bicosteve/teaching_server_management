@@ -22,6 +22,13 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, UUID> {
 	List<Enrollment> findByCourseIdAndStatus(UUID courseId, EnrollmentStatus status);
 
 	/**
+	 * How many students are currently enrolled in a given status in this course.
+	 * Used with {@code status = ACTIVE} to enforce the minimum-roster rule before
+	 * a teacher may add coursework (assignments / team projects) to the course.
+	 */
+	long countByCourseIdAndStatus(UUID courseId, EnrollmentStatus status);
+
+	/**
 	 * F17: is this student in a given status in some course OTHER than the one
 	 * named? Used with {@code status = ACTIVE} to answer "is the OS account still
 	 * needed elsewhere?" so one course letting go never locks/deletes an account
