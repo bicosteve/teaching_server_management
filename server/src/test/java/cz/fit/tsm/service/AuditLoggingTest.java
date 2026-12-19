@@ -95,7 +95,8 @@ class AuditLoggingTest {
 				null,
 				null,
 				auditService,
-				studentEmailService);
+				studentEmailService,
+				Mockito.mock(CourseArchiveView.class));
 		when(serverOperationRepository.save(any(ServerOperation.class)))
 				.thenAnswer(inv -> inv.getArgument(0));
 	}

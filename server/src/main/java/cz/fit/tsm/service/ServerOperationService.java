@@ -53,6 +53,7 @@ public class ServerOperationService {
 	private final StudentDeletionView studentDeletionView;
 	private final FolderProvisioningView folderProvisioningView;
 	private final SubmissionScanView submissionScanView;
+	private final CourseArchiveView courseArchiveView;
 	private final EnrollmentRepository enrollmentRepository;
 	private final ServerOperationTeamRepository serverOperationTeamRepository;
 	private final FirewallRulesRepository firewallRulesRepository;
@@ -74,7 +75,8 @@ public class ServerOperationService {
 			ServerOperationTeamRepository serverOperationTeamRepository,
 			FirewallRulesRepository firewallRulesRepository,
 			AuditService auditService,
-			StudentEmailService studentEmailService) {
+			StudentEmailService studentEmailService,
+			CourseArchiveView courseArchiveView) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
 		this.serverOperationProjectRepository = serverOperationProjectRepository;
@@ -91,6 +93,7 @@ public class ServerOperationService {
 		this.firewallRulesRepository = firewallRulesRepository;
 		this.auditService = auditService;
 		this.studentEmailService = studentEmailService;
+		this.courseArchiveView = courseArchiveView;
 	}
 
 	@Transactional(readOnly = true)
@@ -458,6 +461,7 @@ public class ServerOperationService {
 		Map<UUID, Map<String, Object>> deletionProvisioning = loadDeletionProvisioning(operations);
 		Map<UUID, Map<String, Object>> folderProvisioning = loadFolderProvisioning(operations);
 		Map<UUID, Map<String, Object>> submissionScan = loadSubmissionScan(operations);
+		Map<UUID, Map<String, Object>> archiveProvisioning = loadArchiveProvisioning(operations);
 		return operations.stream()
 				.map(op -> ServerOperationResponse.from(
 						op,
@@ -468,7 +472,8 @@ public class ServerOperationService {
 						teamProvisioning.get(op.getId()),
 						deletionProvisioning.get(op.getId()),
 						folderProvisioning.get(op.getId()),
-						submissionScan.get(op.getId())))
+						submissionScan.get(op.getId()),
+						archiveProvisioning.get(op.getId())))
 				.toList();
 	}
 
@@ -650,6 +655,39 @@ public class ServerOperationService {
 				continue;
 			}
 			Map<String, Object> block = folderProvisioningView.build(courseId);
+			if (block != null) {
+				result.put(op.getId(), block);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Resolves the ARCHIVE_COURSE/UNARCHIVE_COURSE provisioning block per operation
+	 * LIVE from the DB (course-linked), delegating the PII-free ACTIVE-enrolled
+	 * login resolution to {@link CourseArchiveView}. Mirrors loadFolderProvisioning.
+	 */
+	private Map<UUID, Map<String, Object>> loadArchiveProvisioning(Collection<ServerOperation> operations) {
+		List<ServerOperation> archiveOps = operations.stream()
+				.filter(op -> op.getType() == ServerOperationType.ARCHIVE_COURSE
+						|| op.getType() == ServerOperationType.UNARCHIVE_COURSE)
+				.toList();
+		if (archiveOps.isEmpty()) {
+			return Map.of();
+		}
+		Map<UUID, UUID> courseByOperation = serverOperationCourseRepository
+				.findAllByOperationIdIn(archiveOps.stream().map(ServerOperation::getId).toList()).stream()
+				.collect(Collectors.toMap(
+						ServerOperationCourse::getOperationId,
+						ServerOperationCourse::getCourseId,
+						(left, right) -> left));
+		Map<UUID, Map<String, Object>> result = new java.util.LinkedHashMap<>();
+		for (ServerOperation op : archiveOps) {
+			UUID courseId = courseByOperation.get(op.getId());
+			if (courseId == null) {
+				continue;
+			}
+			Map<String, Object> block = courseArchiveView.build(courseId);
 			if (block != null) {
 				result.put(op.getId(), block);
 			}
