@@ -32,6 +32,20 @@ class StudentTeamPayloadFactoryTest {
     @Test
     void soloTeamProducesSingleRow() {
         Map<String, Object> payload = factory.build("bob", List.of("A2026009"));
-        assertEquals(1, TeamImportPayload.decodeRows(payload).size());
+        List<ParsedTeamRow> rows = TeamImportPayload.decodeRows(payload);
+        assertEquals(1, rows.size());
+        assertEquals(1, rows.get(0).rowNumber());
+        assertEquals("bob", rows.get(0).teamName());
+        assertEquals("A2026009", rows.get(0).admissionNumber());
+        assertTrue(TeamImportPayload.decodeErrors(payload).isEmpty());
+    }
+
+    // An empty roster must yield empty rows (not null, not an error) so it stays a well-formed,
+    // decodable IMPORT_TEAMS payload — guards against a future refactor adding a spurious error.
+    @Test
+    void emptyRosterProducesEmptyRowsAndNoErrors() {
+        Map<String, Object> payload = factory.build("carla", List.of());
+        assertTrue(TeamImportPayload.decodeRows(payload).isEmpty());
+        assertTrue(TeamImportPayload.decodeErrors(payload).isEmpty());
     }
 }
