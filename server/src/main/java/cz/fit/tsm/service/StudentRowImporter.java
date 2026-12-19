@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.time.Instant;
 import java.util.UUID;
 
+import org.springframework.core.env.Environment;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -41,18 +42,29 @@ import cz.fit.tsm.service.csv.ParsedStudentRow;
 @Component
 public class StudentRowImporter {
 
+    /**
+     * Dev-only convenience password. When the {@code dev} Spring profile is
+     * active, newly imported students are created with this known password so a
+     * local operator can log in as them immediately, without the set-password
+     * link flow. See {@link #devProfileActive}.
+     */
+    static final String DEV_IMPORT_PASSWORD = "password";
+
     private final UserRepository userRepository;
     private final EnrollmentRepository enrollmentRepository;
     private final PasswordEncoder passwordEncoder;
     private final PasswordResetTokenService passwordResetTokenService;
+    private final Environment environment;
     private final SecureRandom random = new SecureRandom();
 
     public StudentRowImporter(UserRepository userRepository, EnrollmentRepository enrollmentRepository,
-            PasswordEncoder passwordEncoder, PasswordResetTokenService passwordResetTokenService) {
+            PasswordEncoder passwordEncoder, PasswordResetTokenService passwordResetTokenService,
+            Environment environment) {
         this.userRepository = userRepository;
         this.enrollmentRepository = enrollmentRepository;
         this.passwordEncoder = passwordEncoder;
         this.passwordResetTokenService = passwordResetTokenService;
+        this.environment = environment;
     }
 
     /**
@@ -109,10 +121,14 @@ public class StudentRowImporter {
     }
 
     private ImportRowResult createNew(UUID courseId, ParsedStudentRow row) {
-        // Store a throwaway random secret the student can never use; they set their
-        // own password via the set-password link. No plaintext leaves this method.
+        // In prod, store a throwaway random secret the student can never use; they
+        // set their own password via the set-password link. No plaintext leaves
+        // this method. In the `dev` profile only, store a known convenience
+        // password instead so a local operator can log in as the imported student
+        // immediately (never reachable in prod — guarded by the profile check).
+        String rawPassword = devProfileActive() ? DEV_IMPORT_PASSWORD : unusableSecret();
         User user = new User(row.firstName(), row.lastName(), row.email(),
-                passwordEncoder.encode(unusableSecret()), UserRole.STUDENT, row.login(), UserStatus.ACTIVE,
+                passwordEncoder.encode(rawPassword), UserRole.STUDENT, row.login(), UserStatus.ACTIVE,
                 row.admissionNumber(), row.sinceWhen());
         User saved = userRepository.save(user);
         enrol(courseId, saved.getId());
@@ -159,6 +175,20 @@ public class StudentRowImporter {
         if (!enrollmentRepository.existsByCourseIdAndStudentId(courseId, studentId)) {
             enrollmentRepository.save(new Enrollment(courseId, studentId));
         }
+    }
+
+    /**
+     * True only when the {@code dev} Spring profile is active. Gates the known
+     * convenience password in {@link #createNew}; prod (any non-dev profile) is
+     * unaffected and keeps the unusable-secret + set-password-link behaviour.
+     */
+    private boolean devProfileActive() {
+        for (String profile : environment.getActiveProfiles()) {
+            if ("dev".equals(profile)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String unusableSecret() {

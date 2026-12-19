@@ -105,7 +105,8 @@ class StudentImportServiceEnrollNowTest {
 				.thenAnswer(inv -> "http://localhost:8080/set-password?token=" + inv.getArgument(0));
 
 		StudentRowImporter rowImporter = new StudentRowImporter(
-				userRepository, enrollmentRepository, passwordEncoder, tokenService);
+				userRepository, enrollmentRepository, passwordEncoder, tokenService,
+				new org.springframework.mock.env.MockEnvironment());
 		service = new StudentImportService(rowImporter, courseRepository, new StudentCsvParser(),
 				operationRepository, operationCourseRepository, diffService, userRepositoryForImport,
 				enrollmentRepository, Mockito.mock(CourseMutationGuard.class), pendingGuard, emailService,
