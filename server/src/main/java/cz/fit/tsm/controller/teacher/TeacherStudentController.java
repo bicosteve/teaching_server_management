@@ -30,9 +30,12 @@ import cz.fit.tsm.service.StudentImportService;
 
 /**
  * REST parallel surface for the student CSV import (the JSF UI is the primary
- * one). Accepts a multipart CSV and returns the import <em>result</em> — counts
- * and per-row outcomes. The generated credentials are deliberately not returned
- * here: they are a browser/session concern streamed by
+ * one). Accepts a multipart CSV and <em>enrols every valid row immediately</em>
+ * (teacher owns registration — no admin approval), returning the import result:
+ * counts and per-row outcomes. This mirrors the JSF Register action
+ * ({@code TeacherStudentBean.register} -> {@code enrollNow}) so both surfaces
+ * have the same semantics. The generated credentials are deliberately not
+ * returned here: they are a browser/session concern streamed by
  * {@link TeacherCredentialsDownloadController}, so no plaintext password ever
  * leaves through this API.
  */
@@ -59,7 +62,9 @@ public class TeacherStudentController {
 				courseId, file.getOriginalFilename(), file.getSize());
 
 		try (InputStream in = file.getInputStream()) {
-			return studentImportService.requestImport(courseId, principal.getId(), in);
+			// Immediate enroll (same as the JSF Register action). Return only the
+			// result response; credentials never leave through this API.
+			return studentImportService.enrollNow(courseId, principal.getId(), in).response();
 		}
 		catch (IOException ex) {
 			throw new UncheckedIOException("Failed to read uploaded CSV", ex);

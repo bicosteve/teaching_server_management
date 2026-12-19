@@ -11,6 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import org.primefaces.event.FileUploadEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
@@ -51,6 +53,8 @@ import jakarta.inject.Named;
 public class TeacherStudentBean implements Serializable {
 
 	private static final long serialVersionUID = 1L;
+
+	private static final Logger log = LoggerFactory.getLogger(TeacherStudentBean.class);
 
 	private final StudentImportService studentImportService;
 	private final EnrollmentQueryService enrollmentQueryService;
@@ -132,8 +136,11 @@ public class TeacherStudentBean implements Serializable {
 		}
 		this.result = null;
 		try (InputStream in = new java.io.ByteArrayInputStream(pendingCsv)) {
-			this.result = studentImportService.requestImport(course.id(), user.id(), in);
-			Messages.info(Messages.get("f1.import.requested"));
+			// Teacher owns registration: enrol immediately (no admin approval).
+			// enrollNow does the real work, records a COMPLETED audit op, and
+			// sends the credential emails itself — so the bean needs no email wiring.
+			this.result = studentImportService.enrollNow(course.id(), user.id(), in).response();
+			Messages.info(Messages.get("f1.import.enrolled"));
 			clearPreview();
 		}
 		catch (CsvFormatException ex) {
@@ -143,6 +150,12 @@ public class TeacherStudentBean implements Serializable {
 			Messages.error(ex.getReason() != null ? ex.getReason() : Messages.get("f1.import.failed"));
 		}
 		catch (IOException ex) {
+			Messages.errorKey("f1.import.failed");
+		}
+		// Any other failure (e.g. the live diff or payload decode throwing) rolls back
+		// the enrollment transaction; show a localized error instead of a raw 500 page.
+		catch (RuntimeException ex) {
+			log.error("register: immediate enroll failed course={}", course.id(), ex);
 			Messages.errorKey("f1.import.failed");
 		}
 	}
@@ -201,11 +214,13 @@ public class TeacherStudentBean implements Serializable {
 		if (result == null) {
 			return "";
 		}
-		// The upload produces a preview: valid rows are queued for approval
-		// (pending) and invalid rows are errors. No users are created yet.
-		return Messages.get("f1.import.previewCounts")
-				.replace("{0}", Integer.toString(result.pending()))
-				.replace("{1}", Integer.toString(result.errors()));
+		// Register now enrols immediately, so the summary reports the REAL outcome
+		// (created / updated / already-enrolled / errors), not a pending preview.
+		return Messages.get("f1.import.summaryCounts")
+				.replace("{0}", Integer.toString(result.created()))
+				.replace("{1}", Integer.toString(result.updated()))
+				.replace("{2}", Integer.toString(result.alreadyEnrolled()))
+				.replace("{3}", Integer.toString(result.errors()));
 	}
 
 	public boolean isHasCredentials() {

@@ -13,6 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import cz.fit.tsm.dto.RosterEntry;
+import cz.fit.tsm.dto.StudentEnrollmentView;
+import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.Enrollment;
 import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.UserRole;
@@ -100,5 +102,34 @@ public class EnrollmentQueryService {
 		.sorted(Comparator.comparing(RosterEntry::username,
 		Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
 		.toList();
+	}
+
+	/**
+	 * The logged-in student's own registration status: every course they are (or
+	 * were) enrolled in, with the per-course {@link EnrollmentStatus}, ordered by
+	 * course name. INCLUDES WITHDRAWN courses (unlike the teacher roster) so a
+	 * dropped student can see they were removed. Empty when the student has no
+	 * enrollments.
+	 */
+	@Transactional(readOnly = true)
+	public List<StudentEnrollmentView> listMyEnrollments(UUID studentId) {
+		List<Enrollment> enrollments = enrollmentRepository.findByStudentId(studentId);
+		if (enrollments.isEmpty()) {
+			return List.of();
+		}
+		// Batch-load the courses once and index by id, then join names on.
+		List<UUID> courseIds = enrollments.stream().map(Enrollment::getCourseId).distinct().toList();
+		Map<UUID, String> nameById = new java.util.HashMap<>();
+		for (Course course : courseRepository.findAllById(courseIds)) {
+			nameById.put(course.getId(), course.getName());
+		}
+		return enrollments.stream()
+				// Defensive: skip an enrollment whose course row has vanished.
+				.filter(e -> nameById.containsKey(e.getCourseId()))
+				.map(e -> new StudentEnrollmentView(e.getCourseId(), nameById.get(e.getCourseId()),
+						e.getStatus(), e.getStatusUpdatedAt()))
+				.sorted(Comparator.comparing(StudentEnrollmentView::courseName,
+						Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
+				.toList();
 	}
 }
