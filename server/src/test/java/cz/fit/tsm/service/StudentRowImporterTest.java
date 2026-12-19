@@ -3,6 +3,8 @@ package cz.fit.tsm.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
@@ -10,6 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -20,6 +23,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import cz.fit.tsm.dto.ImportOutcome;
 import cz.fit.tsm.model.Enrollment;
@@ -245,5 +250,43 @@ class StudentRowImporterTest {
 		var result = importer.importRow(COURSE_ID, row(1, "A100", "sam@x.com", "sam"));
 
 		assertEquals(ImportOutcome.UPDATED_ENROLLED, result.outcome().outcome());
+	}
+
+	// --- Per-row isolation contract (the seam the batch orchestrator relies on) ---
+	//
+	// The orchestrator (StudentImportService.executeApprovedInternal and the new
+	// enrollNow) loops over rows and catches a thrown importRow so one bad row never
+	// aborts the batch. That continue-on-failure behaviour is unit-tested elsewhere.
+	// What makes the GOOD rows' writes survive a bad row is that importRow runs in
+	// its OWN REQUIRES_NEW transaction, so the bad row's partial writes roll back in
+	// a nested transaction without poisoning the others. A full DB rollback proof
+	// would need a live Postgres (no integration-DB harness exists in this project).
+	// These two guards pin the two halves of the contract that ARE provable without
+	// one: (1) the REQUIRES_NEW annotation is present on the exact method that does
+	// the work, and (2) a failure propagates OUT of importRow so the loop can catch
+	// it per row. Mirrors ServerOperationFeedbackTest.executeApproved_isRequiresNew,
+	// which guards the sibling approval entry point the same way.
+
+	@Test
+	void importRow_isRequiresNew_soOneRowFailureRollsBackOnlyThatRow() throws Exception {
+		Method importRow = StudentRowImporter.class.getDeclaredMethod(
+				"importRow", UUID.class, ParsedStudentRow.class);
+		Transactional tx = importRow.getAnnotation(Transactional.class);
+		assertNotNull(tx, "importRow must be @Transactional so a failed row rolls back on its own");
+		assertEquals(Propagation.REQUIRES_NEW, tx.propagation(),
+				"importRow must use REQUIRES_NEW so a bad row's rollback never aborts the good rows");
+	}
+
+	@Test
+	void importRow_whenPersistenceFails_propagatesSoTheBatchCanCatchPerRow() {
+		// A failure the pre-checks cannot foresee (e.g. a DB-level violation on save)
+		// must surface as a thrown exception, not be swallowed — that is what lets the
+		// orchestrator's per-row try/catch record this row as an error and carry on.
+		RuntimeException boom = new RuntimeException("constraint violation on insert");
+		when(userRepository.save(any(User.class))).thenThrow(boom);
+
+		RuntimeException thrown = assertThrows(RuntimeException.class,
+				() -> importer.importRow(COURSE_ID, row(1, "A100", "sam@x.com", "sam")));
+		assertSame(boom, thrown, "importRow must propagate the persistence failure unchanged");
 	}
 }
