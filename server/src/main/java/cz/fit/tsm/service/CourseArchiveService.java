@@ -58,17 +58,20 @@ public class CourseArchiveService {
 	private final EnrollmentRepository enrollmentRepository;
 	private final ServerOperationRepository operationRepository;
 	private final ServerOperationCourseRepository operationCourseRepository;
+	private final CourseMutationGuard mutationGuard;
 
 	public CourseArchiveService(CourseRepository courseRepository,
 			UserRepository userRepository,
 			EnrollmentRepository enrollmentRepository,
 			ServerOperationRepository operationRepository,
-			ServerOperationCourseRepository operationCourseRepository) {
+			ServerOperationCourseRepository operationCourseRepository,
+			CourseMutationGuard mutationGuard) {
 		this.courseRepository = courseRepository;
 		this.userRepository = userRepository;
 		this.enrollmentRepository = enrollmentRepository;
 		this.operationRepository = operationRepository;
 		this.operationCourseRepository = operationCourseRepository;
+		this.mutationGuard = mutationGuard;
 	}
 
 	/**
@@ -84,6 +87,8 @@ public class CourseArchiveService {
 	public ArchiveRequestResult requestArchive(UUID courseId, UUID teacherId) {
 		Course course = courseRepository.findByIdAndTeacherId(courseId, teacherId)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+		// Block a double-archive / mutation while an archive op is already in flight.
+		mutationGuard.assertCourseMutable(course);
 
 		List<String> activeLogins = activeEnrolledLogins(courseId);
 		if (activeLogins.isEmpty()) {

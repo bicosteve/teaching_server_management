@@ -33,13 +33,16 @@ public class FolderProvisioningService {
 	private final CourseRepository courseRepository;
 	private final ServerOperationRepository operationRepository;
 	private final ServerOperationCourseRepository operationCourseRepository;
+	private final CourseMutationGuard mutationGuard;
 
 	public FolderProvisioningService(CourseRepository courseRepository,
 			ServerOperationRepository operationRepository,
-			ServerOperationCourseRepository operationCourseRepository) {
+			ServerOperationCourseRepository operationCourseRepository,
+			CourseMutationGuard mutationGuard) {
 		this.courseRepository = courseRepository;
 		this.operationRepository = operationRepository;
 		this.operationCourseRepository = operationCourseRepository;
+		this.mutationGuard = mutationGuard;
 	}
 
 	/**
@@ -52,8 +55,10 @@ public class FolderProvisioningService {
 	 */
 	@Transactional
 	public UUID requestProvisioning(UUID courseId, UUID teacherId) {
-		courseRepository.findByIdAndTeacherId(courseId, teacherId)
+		cz.fit.tsm.model.Course course = courseRepository.findByIdAndTeacherId(courseId, teacherId)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+		// F12 read-only guard: reject folder provisioning on an archived / mid-archive course.
+		mutationGuard.assertCourseMutable(course);
 
 		ServerOperation operation = new ServerOperation(
 				ServerOperationType.PROVISION_FOLDERS,

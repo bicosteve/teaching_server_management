@@ -40,15 +40,18 @@ public class CourseService {
 	private final ServerOperationCourseRepository serverOperationCourseRepository;
 	private final ServerOperationService serverOperationService;
 	private final AssistantScopeService assistantScopeService;
+	private final CourseMutationGuard mutationGuard;
 
 	public CourseService(CourseRepository courseRepository, ServerOperationRepository serverOperationRepository,
 			ServerOperationCourseRepository serverOperationCourseRepository,
-			ServerOperationService serverOperationService, AssistantScopeService assistantScopeService) {
+			ServerOperationService serverOperationService, AssistantScopeService assistantScopeService,
+			CourseMutationGuard mutationGuard) {
 		this.courseRepository = courseRepository;
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
 		this.serverOperationService = serverOperationService;
 		this.assistantScopeService = assistantScopeService;
+		this.mutationGuard = mutationGuard;
 	}
 
 	@Transactional
@@ -143,6 +146,8 @@ public class CourseService {
 	@Transactional
 	public CourseResponse updateCourse(UUID courseId, UUID teacherId, CreateCourseRequest request) {
 		Course course = requireOwnedCourse(courseId, teacherId);
+		// F12 read-only guard: reject edits on an archived / mid-archive course.
+		mutationGuard.assertCourseMutable(course);
 		String name = request.name().trim();
 		String academicYear = request.academicYear().trim();
 		String description = trimToNull(request.description());

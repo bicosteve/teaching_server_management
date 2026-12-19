@@ -40,6 +40,7 @@ class FolderProvisioningServiceTest {
 	private CourseRepository courseRepository;
 	private ServerOperationRepository operationRepository;
 	private ServerOperationCourseRepository operationCourseRepository;
+	private CourseMutationGuard guard;
 	private FolderProvisioningService service;
 
 	@BeforeEach
@@ -47,8 +48,9 @@ class FolderProvisioningServiceTest {
 		courseRepository = Mockito.mock(CourseRepository.class);
 		operationRepository = Mockito.mock(ServerOperationRepository.class);
 		operationCourseRepository = Mockito.mock(ServerOperationCourseRepository.class);
+		guard = Mockito.mock(CourseMutationGuard.class);
 		service = new FolderProvisioningService(courseRepository, operationRepository,
-				operationCourseRepository);
+				operationCourseRepository, guard);
 	}
 
 	@Test
@@ -81,6 +83,21 @@ class FolderProvisioningServiceTest {
 		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
 				() -> service.requestProvisioning(COURSE_ID, TEACHER_ID));
 		assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
+	}
+
+	@Test
+	void requestProvisioning_onArchivedCourse_throws409() {
+		// Review Focus #4 / §6.9: read-only guard rejects a mutation on an archived course.
+		Course course = new Course(TEACHER_ID, "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		when(courseRepository.findByIdAndTeacherId(COURSE_ID, TEACHER_ID))
+				.thenReturn(Optional.of(course));
+		Mockito.doThrow(new ResponseStatusException(HttpStatus.CONFLICT, "archived"))
+				.when(guard).assertCourseMutable(course);
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+				() -> service.requestProvisioning(COURSE_ID, TEACHER_ID));
+		assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+		verify(operationRepository, Mockito.never()).save(any());
 	}
 
 	@Test

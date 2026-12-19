@@ -39,17 +39,20 @@ public class StudentAccountDeletionService {
 	private final EnrollmentRepository enrollmentRepository;
 	private final ServerOperationRepository operationRepository;
 	private final ServerOperationCourseRepository operationCourseRepository;
+	private final CourseMutationGuard mutationGuard;
 
 	public StudentAccountDeletionService(CourseRepository courseRepository,
 			UserRepository userRepository,
 			EnrollmentRepository enrollmentRepository,
 			ServerOperationRepository operationRepository,
-			ServerOperationCourseRepository operationCourseRepository) {
+			ServerOperationCourseRepository operationCourseRepository,
+			CourseMutationGuard mutationGuard) {
 		this.courseRepository = courseRepository;
 		this.userRepository = userRepository;
 		this.enrollmentRepository = enrollmentRepository;
 		this.operationRepository = operationRepository;
 		this.operationCourseRepository = operationCourseRepository;
+		this.mutationGuard = mutationGuard;
 	}
 
 	/**
@@ -67,8 +70,10 @@ public class StudentAccountDeletionService {
 		}
 
 		// Ownership check (404 if non-owned course).
-		courseRepository.findByIdAndTeacherId(courseId, teacherId)
+		Course course = courseRepository.findByIdAndTeacherId(courseId, teacherId)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+		// F12 read-only guard: reject deletion on an archived / mid-archive course.
+		mutationGuard.assertCourseMutable(course);
 
 		// Validate ALL logins BEFORE enqueueing — atomic, no partial saves.
 		for (String login : logins) {

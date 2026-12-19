@@ -64,11 +64,13 @@ public class StudentImportService {
 	private final ServerOperationCourseRepository operationCourseRepository;
 	private final StudentImportDiffService diffService;
 	private final UserRepository userRepository;
+	private final CourseMutationGuard mutationGuard;
 
 	public StudentImportService(StudentRowImporter rowImporter, CourseRepository courseRepository,
 			StudentCsvParser parser, ServerOperationRepository operationRepository,
 			ServerOperationCourseRepository operationCourseRepository,
-			StudentImportDiffService diffService, UserRepository userRepository) {
+			StudentImportDiffService diffService, UserRepository userRepository,
+			CourseMutationGuard mutationGuard) {
 		this.rowImporter = rowImporter;
 		this.courseRepository = courseRepository;
 		this.parser = parser;
@@ -76,6 +78,7 @@ public class StudentImportService {
 		this.operationCourseRepository = operationCourseRepository;
 		this.diffService = diffService;
 		this.userRepository = userRepository;
+		this.mutationGuard = mutationGuard;
 	}
 
 	/**
@@ -93,8 +96,10 @@ public class StudentImportService {
 	 */
 	@Transactional
 	public StudentImportResultResponse requestImport(UUID courseId, UUID teacherId, InputStream csv) {
-		courseRepository.findByIdAndTeacherId(courseId, teacherId)
+		cz.fit.tsm.model.Course course = courseRepository.findByIdAndTeacherId(courseId, teacherId)
 			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+		// F12 read-only guard: reject (re-)import on an archived / mid-archive course.
+		mutationGuard.assertCourseMutable(course);
 
 		ParsedStudentCsv parsed = parser.parse(csv);
 

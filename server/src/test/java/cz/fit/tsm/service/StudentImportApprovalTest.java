@@ -84,7 +84,8 @@ class StudentImportApprovalTest {
 			userRepository, enrollmentRepository, passwordEncoder, tokenService);
 		service = new StudentImportService(rowImporter, Mockito.mock(CourseRepository.class),
 			new StudentCsvParser(), Mockito.mock(ServerOperationRepository.class), operationCourseRepository,
-			diffService, userRepositoryForApproval);
+			diffService, userRepositoryForApproval,
+				org.mockito.Mockito.mock(CourseMutationGuard.class));
 	}
 
 	private ServerOperation pendingImportOp(ParsedStudentCsv parsed) {

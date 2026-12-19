@@ -53,6 +53,7 @@ class CourseArchiveServiceTest {
 	private EnrollmentRepository enrollmentRepository;
 	private ServerOperationRepository operationRepository;
 	private ServerOperationCourseRepository operationCourseRepository;
+	private CourseMutationGuard guard;
 	private CourseArchiveService service;
 
 	@BeforeEach
@@ -62,8 +63,9 @@ class CourseArchiveServiceTest {
 		enrollmentRepository = Mockito.mock(EnrollmentRepository.class);
 		operationRepository = Mockito.mock(ServerOperationRepository.class);
 		operationCourseRepository = Mockito.mock(ServerOperationCourseRepository.class);
+		guard = Mockito.mock(CourseMutationGuard.class);
 		service = new CourseArchiveService(courseRepository, userRepository, enrollmentRepository,
-				operationRepository, operationCourseRepository);
+				operationRepository, operationCourseRepository, guard);
 	}
 
 	private Course ownedCourse() {
@@ -135,6 +137,20 @@ class CourseArchiveServiceTest {
 		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
 				() -> service.requestArchive(COURSE_ID, TEACHER_ID));
 		assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
+	}
+
+	@Test
+	void requestArchive_whenAlreadyArchivedOrInFlight_throws409() {
+		// Review Focus #4: the guard rejects a double-archive / mutation-in-flight.
+		Course course = ownedCourse();
+		when(courseRepository.findByIdAndTeacherId(COURSE_ID, TEACHER_ID)).thenReturn(Optional.of(course));
+		Mockito.doThrow(new ResponseStatusException(HttpStatus.CONFLICT, "archive in flight"))
+				.when(guard).assertCourseMutable(course);
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+				() -> service.requestArchive(COURSE_ID, TEACHER_ID));
+		assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+		verify(operationRepository, never()).save(any());
 	}
 
 	@Test

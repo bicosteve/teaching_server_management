@@ -55,7 +55,8 @@ class StudentAccountDeletionServiceTest {
 		operationCourseRepository = Mockito.mock(ServerOperationCourseRepository.class);
 
 		service = new StudentAccountDeletionService(courseRepository, userRepository,
-				enrollmentRepository, operationRepository, operationCourseRepository);
+				enrollmentRepository, operationRepository, operationCourseRepository,
+				Mockito.mock(CourseMutationGuard.class));
 	}
 
 	@Test
