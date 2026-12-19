@@ -19,6 +19,7 @@ import org.mockito.Mockito;
 import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.CourseStatus;
 import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
@@ -83,6 +84,39 @@ class CourseArchiveViewTest {
 		assertFalse(logins.contains("xgone03"));
 		// PII invariant: only logins, nothing else.
 		assertEquals(1, block.size());
+	}
+
+	@Test
+	void build_excludesStudentActiveInAnotherCourse() {
+		// F17: archiving THIS course must NOT lock a student who is still ACTIVE in
+		// another course — their account is needed there. Such a student is excluded
+		// from the lock set even though ACTIVE and enrolled here.
+		Course course = new Course(UUID.randomUUID(), "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		setId(course, COURSE_ID);
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+
+		UUID soleHere = UUID.randomUUID();
+		UUID alsoElsewhere = UUID.randomUUID();
+		when(enrollmentRepository.findByCourseId(COURSE_ID)).thenReturn(List.of(
+				new Enrollment(COURSE_ID, soleHere),
+				new Enrollment(COURSE_ID, alsoElsewhere)));
+		when(userRepository.findAllById(any())).thenReturn(List.of(
+				student(soleHere, "xsole01", UserStatus.ACTIVE),
+				student(alsoElsewhere, "xboth02", UserStatus.ACTIVE)));
+
+		// alsoElsewhere is ACTIVE in another course -> excluded from lock set.
+		when(enrollmentRepository.existsByStudentIdAndStatusAndCourseIdNot(
+				alsoElsewhere, EnrollmentStatus.ACTIVE, COURSE_ID)).thenReturn(true);
+		when(enrollmentRepository.existsByStudentIdAndStatusAndCourseIdNot(
+				soleHere, EnrollmentStatus.ACTIVE, COURSE_ID)).thenReturn(false);
+
+		Map<String, Object> block = view.build(COURSE_ID);
+
+		@SuppressWarnings("unchecked")
+		List<String> logins = (List<String>) block.get("logins");
+		assertEquals(1, logins.size());
+		assertTrue(logins.contains("xsole01"));
+		assertFalse(logins.contains("xboth02"));
 	}
 
 	@Test
