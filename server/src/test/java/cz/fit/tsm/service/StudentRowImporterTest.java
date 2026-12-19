@@ -21,6 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Propagation;
@@ -50,13 +51,14 @@ class StudentRowImporterTest {
 	private UserRepository userRepository;
 	private EnrollmentRepository enrollmentRepository;
 	private PasswordResetTokenService tokenService;
+	private PasswordEncoder passwordEncoder;
 	private StudentRowImporter importer;
 
 	@BeforeEach
 	void setUp() {
 		userRepository = Mockito.mock(UserRepository.class);
 		enrollmentRepository = Mockito.mock(EnrollmentRepository.class);
-		PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+		passwordEncoder = new BCryptPasswordEncoder();
 		tokenService = Mockito.mock(PasswordResetTokenService.class);
 
 		when(userRepository.findByAdmissionNumber(anyString())).thenReturn(Optional.empty());
@@ -75,7 +77,15 @@ class StudentRowImporterTest {
 		when(tokenService.setPasswordUrl(anyString()))
 				.thenAnswer(inv -> "http://localhost/set-password?token=" + inv.getArgument(0));
 
-		importer = new StudentRowImporter(userRepository, enrollmentRepository, passwordEncoder, tokenService);
+		// Default: no active profile (prod-like) — unusable-secret + set-password link.
+		importer = new StudentRowImporter(userRepository, enrollmentRepository, passwordEncoder, tokenService,
+				new MockEnvironment());
+	}
+
+	/** Rebuilds the importer with the given active Spring profiles. */
+	private void importerWithProfiles(String... profiles) {
+		importer = new StudentRowImporter(userRepository, enrollmentRepository, passwordEncoder, tokenService,
+				new MockEnvironment().withProperty("spring.profiles.active", String.join(",", profiles)));
 	}
 
 	private static ParsedStudentRow row(int n, String admissionNumber, String email, String login) {
@@ -112,6 +122,42 @@ class StudentRowImporterTest {
 		assertEquals("A100", saved.getValue().getAdmissionNumber());
 		assertEquals("2024", saved.getValue().getSinceWhen());
 		assertEquals("sam@x.com", saved.getValue().getEmail());
+		// Prod-like (no dev profile): the stored hash is an unusable secret, so the
+		// known convenience password must NOT authenticate.
+		assertEquals(false, passwordEncoder.matches(StudentRowImporter.DEV_IMPORT_PASSWORD,
+				saved.getValue().getPasswordHash()));
+	}
+
+	@Test
+	void devProfile_createsUserWithKnownPassword() {
+		// In the `dev` profile only, an imported student gets the known convenience
+		// password so a local operator can log in as them immediately.
+		importerWithProfiles("dev");
+
+		var result = importer.importRow(COURSE_ID, row(1, "A100", "sam@x.com", "sam"));
+
+		assertEquals(ImportOutcome.CREATED, result.outcome().outcome());
+		ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
+		verify(userRepository).save(saved.capture());
+		// The stored hash authenticates against the known dev password, and the
+		// account is already ACTIVE — so login works with no set-password step.
+		assertEquals(true, passwordEncoder.matches(StudentRowImporter.DEV_IMPORT_PASSWORD,
+				saved.getValue().getPasswordHash()));
+		assertEquals(UserStatus.ACTIVE, saved.getValue().getStatus());
+	}
+
+	@Test
+	void nonDevProfile_preservesUnusableSecret() {
+		// A non-dev profile (e.g. prod) must keep the unusable-secret path: the known
+		// convenience password must never authenticate an imported student.
+		importerWithProfiles("prod");
+
+		importer.importRow(COURSE_ID, row(1, "A100", "sam@x.com", "sam"));
+
+		ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
+		verify(userRepository).save(saved.capture());
+		assertEquals(false, passwordEncoder.matches(StudentRowImporter.DEV_IMPORT_PASSWORD,
+				saved.getValue().getPasswordHash()));
 	}
 
 	@Test

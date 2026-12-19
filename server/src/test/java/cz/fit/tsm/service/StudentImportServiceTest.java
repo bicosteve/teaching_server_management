@@ -80,7 +80,8 @@ class StudentImportServiceTest {
 		when(diffService.diff(any(), any())).thenReturn(new StudentImportDiff(List.of(), List.of(), List.of(), List.of()));
 
 		StudentRowImporter rowImporter = new StudentRowImporter(
-				userRepository, enrollmentRepository, passwordEncoder, tokenService);
+				userRepository, enrollmentRepository, passwordEncoder, tokenService,
+				new org.springframework.mock.env.MockEnvironment());
 		service = new StudentImportService(rowImporter, courseRepository, new StudentCsvParser(),
 				operationRepository, operationCourseRepository, diffService, userRepositoryForImport,
 				enrollmentRepository, Mockito.mock(CourseMutationGuard.class),

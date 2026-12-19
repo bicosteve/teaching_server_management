@@ -84,7 +84,8 @@ class StudentImportApprovalTest {
  when(diffService.diff(any(), any())).thenReturn(new StudentImportDiff(List.of(), List.of(), List.of(), List.of()));
 
 		StudentRowImporter rowImporter = new StudentRowImporter(
-			userRepository, enrollmentRepository, passwordEncoder, tokenService);
+			userRepository, enrollmentRepository, passwordEncoder, tokenService,
+			new org.springframework.mock.env.MockEnvironment());
 		service = new StudentImportService(rowImporter, Mockito.mock(CourseRepository.class),
 			new StudentCsvParser(), Mockito.mock(ServerOperationRepository.class), operationCourseRepository,
 			diffService, userRepositoryForApproval,
