@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -44,6 +45,7 @@ class EnrollmentQueryServiceTest {
 	private EnrollmentRepository enrollmentRepository;
 	private UserRepository userRepository;
 	private AssistantScopeService assistantScopeService;
+	private StudentTeamQuery studentTeamQuery;
 	private EnrollmentQueryService service;
 
 	@BeforeEach
@@ -52,7 +54,9 @@ class EnrollmentQueryServiceTest {
 		enrollmentRepository = Mockito.mock(EnrollmentRepository.class);
 		userRepository = Mockito.mock(UserRepository.class);
 		assistantScopeService = Mockito.mock(AssistantScopeService.class);
-		service = new EnrollmentQueryService(courseRepository, enrollmentRepository, userRepository, assistantScopeService);
+		studentTeamQuery = Mockito.mock(StudentTeamQuery.class);
+		service = new EnrollmentQueryService(courseRepository, enrollmentRepository, userRepository,
+				assistantScopeService, studentTeamQuery);
 
 		when(courseRepository.findByIdAndTeacherId(eq(COURSE_ID), eq(TEACHER_ID)))
 		.thenReturn(Optional.of(Mockito.mock(Course.class)));
@@ -224,5 +228,89 @@ class EnrollmentQueryServiceTest {
 		UserPrincipal student = principal(UserRole.STUDENT);
 		List<RosterEntry> roster = service.listEnrolledReadable(student, COURSE_ID);
 		assertTrue(roster.isEmpty());
+	}
+
+	// --- new tests for listTeammateCandidates(UUID studentId, UUID courseId) ---
+
+	@Test
+	void listsActiveCourseMatesExcludingSelfAndTeamed() {
+		UUID self = UUID.randomUUID();
+		UUID a = UUID.randomUUID();
+		UUID b = UUID.randomUUID();
+		UUID c = UUID.randomUUID();
+		// course has ACTIVE {self, a, b, c}; requester = self is ACTIVE.
+		when(enrollmentRepository.findByCourseIdAndStatus(COURSE_ID, EnrollmentStatus.ACTIVE))
+				.thenReturn(List.of(new Enrollment(COURSE_ID, self), new Enrollment(COURSE_ID, a),
+						new Enrollment(COURSE_ID, b), new Enrollment(COURSE_ID, c)));
+		// Return users out of username order to prove the service sorts them.
+		when(userRepository.findAllById(any())).thenReturn(List.of(
+				student(self, "self", "self@x.com"),
+				student(c, "charlie", "charlie@x.com"),
+				student(b, "bob", "bob@x.com"),
+				student(a, "alice", "alice@x.com")));
+		// c is already on another team.
+		when(studentTeamQuery.teamedStudentIds(COURSE_ID)).thenReturn(Set.of(c));
+
+		List<RosterEntry> candidates = service.listTeammateCandidates(self, COURSE_ID);
+
+		// self excluded (requester), c excluded (teamed); remaining sorted by username.
+		assertEquals(2, candidates.size());
+		assertEquals("alice", candidates.get(0).username());
+		assertEquals(a, candidates.get(0).id());
+		assertEquals("bob", candidates.get(1).username());
+		assertEquals(b, candidates.get(1).id());
+		// Candidates surface ACTIVE as their enrollment status.
+		assertEquals(EnrollmentStatus.ACTIVE, candidates.get(0).enrollmentStatus());
+	}
+
+	@Test
+	void returnsEmptyWhenRequesterNotActiveInCourse() {
+		UUID self = UUID.randomUUID();
+		UUID a = UUID.randomUUID();
+		// Requester is NOT among the ACTIVE enrollees.
+		when(enrollmentRepository.findByCourseIdAndStatus(COURSE_ID, EnrollmentStatus.ACTIVE))
+				.thenReturn(List.of(new Enrollment(COURSE_ID, a)));
+
+		List<RosterEntry> candidates = service.listTeammateCandidates(self, COURSE_ID);
+
+		assertTrue(candidates.isEmpty());
+		// Unauthorized requester: the team query need not be consulted.
+		verify(studentTeamQuery, never()).teamedStudentIds(any());
+	}
+
+	@Test
+	void excludesNonActiveEnrollees() {
+		UUID self = UUID.randomUUID();
+		UUID a = UUID.randomUUID();
+		// A COMPLETED / WITHDRAWN enrollee is not ACTIVE, so the repo query for
+		// ACTIVE never returns them; only self and a are ACTIVE candidates.
+		when(enrollmentRepository.findByCourseIdAndStatus(COURSE_ID, EnrollmentStatus.ACTIVE))
+				.thenReturn(List.of(new Enrollment(COURSE_ID, self), new Enrollment(COURSE_ID, a)));
+		when(userRepository.findAllById(any())).thenReturn(List.of(
+				student(self, "self", "self@x.com"),
+				student(a, "alice", "alice@x.com")));
+		when(studentTeamQuery.teamedStudentIds(COURSE_ID)).thenReturn(Set.of());
+
+		List<RosterEntry> candidates = service.listTeammateCandidates(self, COURSE_ID);
+
+		// Only the ACTIVE non-self, non-teamed mate remains.
+		assertEquals(1, candidates.size());
+		assertEquals("alice", candidates.get(0).username());
+	}
+
+	@Test
+	void returnsEmptyWhenCourseHasNoActiveMates() {
+		UUID self = UUID.randomUUID();
+		// Only the requester is ACTIVE in the course.
+		when(enrollmentRepository.findByCourseIdAndStatus(COURSE_ID, EnrollmentStatus.ACTIVE))
+				.thenReturn(List.of(new Enrollment(COURSE_ID, self)));
+		when(userRepository.findAllById(any())).thenReturn(List.of(
+				student(self, "self", "self@x.com")));
+		when(studentTeamQuery.teamedStudentIds(COURSE_ID)).thenReturn(Set.of());
+
+		List<RosterEntry> candidates = service.listTeammateCandidates(self, COURSE_ID);
+
+		// After excluding self, nothing is left.
+		assertTrue(candidates.isEmpty());
 	}
 }

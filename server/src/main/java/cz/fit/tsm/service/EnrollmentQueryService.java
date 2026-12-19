@@ -3,6 +3,7 @@ package cz.fit.tsm.service;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -36,14 +37,16 @@ public class EnrollmentQueryService {
 	private final EnrollmentRepository enrollmentRepository;
 	private final UserRepository userRepository;
 	private final AssistantScopeService assistantScopeService;
+	private final StudentTeamQuery studentTeamQuery;
 
 	public EnrollmentQueryService(CourseRepository courseRepository,
 			EnrollmentRepository enrollmentRepository, UserRepository userRepository,
-			AssistantScopeService assistantScopeService) {
+			AssistantScopeService assistantScopeService, StudentTeamQuery studentTeamQuery) {
 		this.courseRepository = courseRepository;
 		this.enrollmentRepository = enrollmentRepository;
 		this.userRepository = userRepository;
 		this.assistantScopeService = assistantScopeService;
+		this.studentTeamQuery = studentTeamQuery;
 	}
 
 	/**
@@ -99,8 +102,50 @@ public class EnrollmentQueryService {
 		return userRepository.findAllById(statusByStudent.keySet()).stream()
 		.filter(user -> statusByStudent.containsKey(user.getId()))
 		.map(user -> RosterEntry.of(user, statusByStudent.get(user.getId())))
-		.sorted(Comparator.comparing(RosterEntry::username,
-		Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
+		.sorted(byUsername())
+		.toList();
+	}
+
+	/** The shared "order a roster by username" comparator (case-insensitive, nulls last). */
+	private static Comparator<RosterEntry> byUsername() {
+		return Comparator.comparing(RosterEntry::username,
+		Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
+	}
+
+	/**
+	 * The ACTIVE course-mates the requesting student may add to their team
+	 * (PR #18 student team registration). Student-scoped and authorization-aware:
+	 * the requester must themselves be ACTIVE-enrolled in {@code courseId},
+	 * otherwise an empty list is returned (mirrors the read-view "empty roster,
+	 * never throw" stance of {@link #listEnrolledReadable}). Candidates are the
+	 * OTHER students who are ACTIVE in the course (COMPLETED / WITHDRAWN are not
+	 * selectable) and not already on a team — provisioned or pending — in the
+	 * course. Ordered by username.
+	 */
+	@Transactional(readOnly = true)
+	public List<RosterEntry> listTeammateCandidates(UUID studentId, UUID courseId) {
+		List<Enrollment> active = enrollmentRepository.findByCourseIdAndStatus(courseId,
+		EnrollmentStatus.ACTIVE);
+		// Authorization: the requester must be ACTIVE in the course themselves.
+		boolean requesterActive = active.stream()
+		.anyMatch(e -> studentId.equals(e.getStudentId()));
+		if (!requesterActive) {
+			return List.of();
+		}
+		Set<UUID> teamed = studentTeamQuery.teamedStudentIds(courseId);
+		// Eligible = ACTIVE mates, minus the requester, minus anyone already teamed.
+		Set<UUID> candidateIds = active.stream()
+		.map(Enrollment::getStudentId)
+		.filter(id -> !studentId.equals(id))
+		.filter(id -> !teamed.contains(id))
+		.collect(Collectors.toSet());
+		if (candidateIds.isEmpty()) {
+			return List.of();
+		}
+		return userRepository.findAllById(candidateIds).stream()
+		.filter(user -> candidateIds.contains(user.getId()))
+		.map(user -> RosterEntry.of(user, EnrollmentStatus.ACTIVE))
+		.sorted(byUsername())
 		.toList();
 	}
 

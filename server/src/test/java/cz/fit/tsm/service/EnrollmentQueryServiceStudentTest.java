@@ -39,7 +39,8 @@ class EnrollmentQueryServiceStudentTest {
 		courseRepository = mock(CourseRepository.class);
 		enrollmentRepository = mock(EnrollmentRepository.class);
 		service = new EnrollmentQueryService(courseRepository, enrollmentRepository,
-				mock(UserRepository.class), mock(AssistantScopeService.class));
+				mock(UserRepository.class), mock(AssistantScopeService.class),
+				mock(StudentTeamQuery.class));
 	}
 
 	private static Course course(UUID id, String name) {
