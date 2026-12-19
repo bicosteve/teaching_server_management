@@ -24,6 +24,19 @@
 				<p:messages id="messages" showDetail="false" closable="true"/>
 
 				<div class="field">
+					<p:outputLabel for="role" value="#{msg['login.role']}"
+					               styleClass="text-sm font-normal"/>
+					<p:selectOneMenu id="role" value="#{loginBean.selectedRole}"
+					                 required="true"
+					                 requiredMessage="#{msg['login.role.required']}">
+						<f:selectItem itemLabel="" itemValue="#{null}" noSelectionOption="true"/>
+						<f:selectItems value="#{loginBean.roleOptions}" var="r"
+						               itemValue="#{r}"
+						               itemLabel="#{msg['login.role.'.concat(r)]}"/>
+					</p:selectOneMenu>
+				</div>
+
+				<div class="field">
 					<p:outputLabel for="usernameOrEmail" value="#{msg['login.usernameOrEmail']}"
 						styleClass="text-sm font-normal"/>
 					<p:inputText id="usernameOrEmail"

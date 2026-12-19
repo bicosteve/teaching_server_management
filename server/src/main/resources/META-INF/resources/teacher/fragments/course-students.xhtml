@@ -10,56 +10,50 @@
     <p:card styleClass="mb-3">
         <div class="flex align-items-center justify-content-between gap-2 flex-wrap">
             <span class="text-sm font-normal text-color-secondary">#{msg['f1.import.uploadHint']}</span>
-            <p:commandButton value="#{msg['f1.import.dryRun']}" icon="pi pi-eye"
-                             styleClass="ui-button-sm ui-button-outlined"
-                             process="@this" update="studentPreviewDialog"
-                             oncomplete="PF('studentPreviewDialogWv').show()"
-                             rendered="#{not teacherStudentBean.readOnly}"/>
-            <p:commandButton value="#{msg['f1.import.upload']}" icon="pi pi-upload"
+            <p:commandButton value="#{msg['f1.import.import']}" icon="pi pi-upload"
                              styleClass="ui-button-sm"
                              process="@this" update="studentImportDialog"
- oncomplete="PF('studentImportDialogWv').show()"
- rendered="#{not teacherStudentBean.readOnly}"/>
+                             oncomplete="PF('studentImportDialogWv').show()"
+                             rendered="#{not teacherStudentBean.readOnly}"/>
         </div>
     </p:card>
 
     <p:dialog id="studentImportDialog" widgetVar="studentImportDialogWv"
-              header="#{msg['f1.import.upload']}" modal="true" resizable="false"
+              header="#{msg['f1.import.import']}" modal="true" resizable="false"
               draggable="false" closeOnEscape="true" width="480"
               styleClass="student-import-dialog">
-        <h:form id="studentImportForm" enctype="multipart/form-data">
-            <div class="flex flex-column gap-3">
-                <span class="text-sm font-normal text-color-secondary">#{msg['f1.import.uploadHint']}</span>
-                <p:fileUpload mode="advanced" auto="true" skinSimple="true"
-                              label="#{msg['f1.import.chooseFile']}"
-                              allowTypes="/(\.|\/)(csv)$/" accept=".csv"
-                              listener="#{teacherStudentBean.handleUpload}"
-                              oncomplete="PF('studentImportDialogWv').hide()"
- update=":appShell:appContent"
- rendered="#{not teacherStudentBean.readOnly}"/>
-            </div>
-        </h:form>
-    </p:dialog>
-
-    <p:dialog id="studentPreviewDialog" widgetVar="studentPreviewDialogWv"
-              header="#{msg['f1.import.dryRun']}" modal="true" resizable="false"
-              draggable="false" closeOnEscape="true" width="480">
-        <h:form id="studentPreviewForm" enctype="multipart/form-data">
-            <div class="flex flex-column gap-3">
-                <span class="text-sm font-normal text-color-secondary">#{msg['f1.import.dryRunHint']}</span>
-                <p:fileUpload mode="advanced" auto="true" skinSimple="true"
-                              label="#{msg['f1.import.chooseFile']}"
-                              allowTypes="/(\.|\/)(csv)$/" accept=".csv"
-                              listener="#{teacherStudentBean.handlePreviewUpload}"
-                              oncomplete="PF('studentPreviewDialogWv').hide()"
-                              update=":appShell:appContent"
-                              rendered="#{not teacherStudentBean.readOnly}"/>
-            </div>
-        </h:form>
+      <h:form id="studentImportForm" enctype="multipart/form-data">
+        <div class="flex flex-column gap-3">
+          <span class="text-sm font-normal text-color-secondary">#{msg['f1.import.previewHint']}</span>
+          <p:fileUpload mode="advanced" auto="true" skinSimple="true"
+                        label="#{msg['f1.import.chooseFile']}"
+                        allowTypes="/(\.|\/)(csv)$/" accept=".csv"
+                        listener="#{teacherStudentBean.handlePreviewUpload}"
+                        oncomplete="PF('studentImportDialogWv').hide()"
+                        update=":appShell:appContent"
+                        rendered="#{not teacherStudentBean.readOnly}"/>
+        </div>
+      </h:form>
     </p:dialog>
 
     <p:card rendered="#{teacherStudentBean.hasPreview}" styleClass="mt-3">
-        <h2 class="text-base font-medium m-0 mb-3">#{msg['f1.import.dryRun']}</h2>
+        <div class="flex align-items-center justify-content-between gap-2 flex-wrap mb-3">
+          <h2 class="text-base font-medium m-0">#{msg['f1.import.previewHeading']}</h2>
+          <h:form id="studentRegisterForm">
+            <div class="flex gap-2">
+              <p:commandButton value="#{msg['f1.import.register']}" icon="pi pi-check"
+                               styleClass="ui-button-sm"
+                               action="#{teacherStudentBean.register}"
+                               update=":appShell:appContent"
+                               rendered="#{not teacherStudentBean.readOnly}"/>
+              <p:commandButton value="#{msg['f1.import.cancel']}" icon="pi pi-times"
+                               styleClass="ui-button-sm ui-button-outlined"
+                               action="#{teacherStudentBean.cancelPreview}"
+                               update=":appShell:appContent"
+                               rendered="#{not teacherStudentBean.readOnly}"/>
+            </div>
+          </h:form>
+        </div>
         <div style="overflow-x:auto">
             <p:dataTable value="#{teacherStudentBean.preview}" var="prow"
                          stripedRows="true" styleClass="w-full"

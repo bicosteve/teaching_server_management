@@ -62,6 +62,12 @@ public class TeacherStudentBean implements Serializable {
 
 	private StudentImportResultResponse result;
 	private List<StudentCsvPreviewRow> preview;
+	/**
+	 * Item 4: the raw CSV bytes behind the current preview, kept so a later
+	 * {@link #register()} commits the SAME file the teacher previewed. Cleared on
+	 * register, cancel, or a fresh preview.
+	 */
+	private byte[] pendingCsv;
 
 	public TeacherStudentBean(StudentImportService studentImportService,
 			EnrollmentQueryService enrollmentQueryService, HomeBean homeBean,
@@ -79,23 +85,56 @@ public class TeacherStudentBean implements Serializable {
 	}
 
 	@PreAuthorize("hasRole('TEACHER')")
-	public void handleUpload(FileUploadEvent event) {
+	public void handlePreviewUpload(FileUploadEvent event) {
+		// Item 4: parse for preview AND stash the raw bytes so a later register()
+		// commits the SAME file the teacher previewed. Nothing is committed here
+		// (no requestImport, no operation). Reset first.
+		this.preview = null;
+		this.pendingCsv = null;
+		byte[] bytes;
+		try (InputStream in = event.getFile().getInputStream()) {
+			bytes = in.readAllBytes();
+		}
+		catch (IOException ex) {
+			Messages.errorKey("f1.import.failed");
+			return;
+		}
+		try {
+			this.preview = previewService.preview(new java.io.ByteArrayInputStream(bytes));
+			// Keep the bytes only once the preview parsed cleanly.
+			this.pendingCsv = bytes;
+			Messages.info(Messages.get("f1.import.dryRunDone"));
+		}
+		catch (CsvFormatException ex) {
+			Messages.errorKey("f1.import.badHeader");
+		}
+		catch (RuntimeException ex) {
+			// includes UncheckedIOException when the CSV reader fails mid-stream
+			Messages.errorKey("f1.import.unreadable");
+		}
+	}
+
+	/**
+	 * Item 4: commits the previewed CSV. Enqueues a PENDING import of the SAME
+	 * file bytes the teacher previewed, then clears the preview so the screen
+	 * returns to its idle state. Does nothing when there is no active preview.
+	 */
+	@PreAuthorize("hasRole('TEACHER')")
+	public void register() {
+		if (pendingCsv == null) {
+			return;
+		}
 		UserResponse user = homeBean.getCurrentUser();
 		CourseResponse course = courseBean.getSelectedCourse();
 		if (user == null || course == null) {
 			Messages.errorKey("f1.import.noCourse");
 			return;
 		}
-
-		// The new upload is only enqueued (PENDING): no users are created and no
-		// set-password links exist yet. Credentials are resolved on demand from the
-		// most recent COMPLETED import (see currentCredentials), so there is nothing
-		// to stash here and no stale batch's links can leak (PR #18 C3).
 		this.result = null;
-
-		try (InputStream in = event.getFile().getInputStream()) {
+		try (InputStream in = new java.io.ByteArrayInputStream(pendingCsv)) {
 			this.result = studentImportService.requestImport(course.id(), user.id(), in);
 			Messages.info(Messages.get("f1.import.requested"));
+			clearPreview();
 		}
 		catch (CsvFormatException ex) {
 			Messages.errorKey("f1.import.badHeader");
@@ -108,25 +147,19 @@ public class TeacherStudentBean implements Serializable {
 		}
 	}
 
+	/**
+	 * Item 4: discards the current preview without committing anything, returning
+	 * the screen to its idle state.
+	 */
 	@PreAuthorize("hasRole('TEACHER')")
-	public void handlePreviewUpload(FileUploadEvent event) {
-		// Dry-run: parse only, show the result, commit NOTHING (no requestImport,
-		// no operation, no PENDING rows). Reset first, mirroring handleUpload.
+	public void cancelPreview() {
+		clearPreview();
+	}
+
+	/** Clears the preview rows and the stashed CSV bytes. */
+	private void clearPreview() {
 		this.preview = null;
-		try (InputStream in = event.getFile().getInputStream()) {
-			this.preview = previewService.preview(in);
-			Messages.info(Messages.get("f1.import.dryRunDone"));
-		}
-		catch (CsvFormatException ex) {
-			Messages.errorKey("f1.import.badHeader");
-		}
-		catch (RuntimeException ex) {
-			// includes UncheckedIOException when the CSV reader fails mid-stream
-			Messages.errorKey("f1.import.unreadable");
-		}
-		catch (IOException ex) {
-			Messages.errorKey("f1.import.failed");
-		}
+		this.pendingCsv = null;
 	}
 
 	public List<StudentCsvPreviewRow> getPreview() {

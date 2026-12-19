@@ -35,6 +35,8 @@ public class LoginBean {
 
 	private String usernameOrEmail;
 	private String password;
+	/** Item 5: the role the user picked on the login page (validated at login). */
+	private LoginRolePick selectedRole;
 
 	public LoginBean(AuthService authService) {
 		this.authService = authService;
@@ -58,6 +60,19 @@ public class LoginBean {
 		}
 		try {
 			User user = authService.authenticate(new LoginRequest(usernameOrEmail, password));
+
+			// Item 5: the picked role must match the account's real role. This runs
+			// after credentials are verified so a wrong pick on a valid account is
+			// rejected the same way a bad password is — no session, stay on login.
+			if (selectedRole != null && !selectedRole.matches(user.getRole())) {
+				log.warn("login: role mismatch user={} realRole={} picked={}",
+						user.getUsername(), user.getRole(), selectedRole);
+				String detail = Messages.get("login.role.mismatch." + selectedRole.name());
+				FacesContext.getCurrentInstance().addMessage(null,
+						new FacesMessage(FacesMessage.SEVERITY_ERROR, detail, null));
+				return null;
+			}
+
 			log.info("login: establishing session user={} role={}", user.getUsername(), user.getRole());
 			UserPrincipal principal = new UserPrincipal(user);
 			UsernamePasswordAuthenticationToken authentication =
@@ -103,5 +118,18 @@ public class LoginBean {
 
 	public void setPassword(String password) {
 		this.password = password;
+	}
+
+	public LoginRolePick getSelectedRole() {
+		return selectedRole;
+	}
+
+	public void setSelectedRole(LoginRolePick selectedRole) {
+		this.selectedRole = selectedRole;
+	}
+
+	/** The role options offered by the login picker, for the view to iterate. */
+	public LoginRolePick[] getRoleOptions() {
+		return LoginRolePick.values();
 	}
 }
