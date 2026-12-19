@@ -47,7 +47,7 @@
                 <p:column headerText="" style="width:15%">
                     <p:commandButton value="#{msg['teacher.project.importTeams']}" icon="pi pi-upload"
                                      styleClass="ui-button-sm ui-button-outlined"
-                                     process="@this" update=":teamImportDialog"
+                                     process="@this" update=":appShell:teamImportDialog"
                                      actionListener="#{teacherProjectBean.selectProject(project)}"
  oncomplete="PF('teamImportDialogWv').show()"
  rendered="#{not teacherProjectBean.readOnly}"/>
@@ -103,7 +103,7 @@
                         <p:column style="width:15%">
                             <p:commandButton value="#{msg['teacher.firewall.edit']}" icon="pi pi-shield"
                                 styleClass="ui-button-sm ui-button-outlined"
-                                process="@this" update=":firewallDialog"
+                                process="@this" update=":appShell:firewallDialog"
                                 actionListener="#{teacherProjectBean.editFirewallRules(team)}"
                                 oncomplete="PF('firewallDialogWv').show()"
                                 rendered="#{not teacherProjectBean.readOnly}"/>
