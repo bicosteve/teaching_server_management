@@ -48,6 +48,16 @@ STUDENT_LOGIN_PATTERN = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 # STUDENT_LOGIN_PATTERN which must not be reused for slug segments.
 SLUG_SEGMENT_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
+# F18 — SSH-lockout recovery cron (runs as root; direct-root, NOT sudo).
+# faillock reports/resets per-user failed-login tallies under pam_faillock.
+FAILLOCK = "/usr/sbin/faillock"
+# A student is "locked out" once their failed-login tally reaches this many.
+SSH_FAILLOCK_THRESHOLD = 3
+# System/service accounts the watcher never reports, even if they lock out.
+# The server is the final authority on student-vs-staff (it 400s a non-student),
+# but pre-filtering here keeps obvious system accounts off the wire entirely.
+SSH_RECOVERY_SKIP_LOGINS = frozenset({"root", "daemon", "bin", "sys", "sync"})
+
 # Absolute paths used by CourseDirectoryManager.
 MKDIR = "/bin/mkdir"
 MV = "/bin/mv"

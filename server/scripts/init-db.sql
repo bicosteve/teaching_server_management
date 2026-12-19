@@ -123,6 +123,14 @@ CREATE TABLE IF NOT EXISTS server_operation_teams (
 	team_id UUID NOT NULL REFERENCES teams (id) ON DELETE CASCADE
 );
 
+-- F18: a RECOVER_SSH_LOCKOUT operation targets a student (by login in the payload),
+-- not a course. This typed link lets the idempotency + 24h cooldown checks find a
+-- student's prior recovery operations by an indexed student_id join, not JSON parsing.
+CREATE TABLE IF NOT EXISTS server_operation_students (
+	operation_id UUID PRIMARY KEY REFERENCES server_operations (id) ON DELETE CASCADE,
+	student_id UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE
+);
+
 -- F9/F10: one firewall rule set per team (source of truth; the client writes
 -- the files, the server only stores/validates the text). last_write_status +
 -- updated_at back the write-feedback staleness guard.
@@ -178,6 +186,7 @@ CREATE INDEX IF NOT EXISTS idx_server_operations_approved_by ON server_operation
 CREATE INDEX IF NOT EXISTS idx_server_operation_courses_course_id ON server_operation_courses (course_id);
 CREATE INDEX IF NOT EXISTS idx_server_operation_projects_project_id ON server_operation_projects (project_id);
 CREATE INDEX IF NOT EXISTS idx_server_operation_teams_team_id ON server_operation_teams (team_id);
+CREATE INDEX IF NOT EXISTS idx_server_operation_students_student_id ON server_operation_students (student_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id ON audit_logs (user_id);
 CREATE INDEX IF NOT EXISTS idx_email_send_log_operation_id ON email_send_log (operation_id);
 CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user_id ON password_reset_tokens (user_id);

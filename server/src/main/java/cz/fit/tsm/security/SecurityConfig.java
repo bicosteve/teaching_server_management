@@ -44,6 +44,10 @@ public class SecurityConfig {
 						.requestMatchers(path("/api/teacher"), path("/api/teacher/**")).hasRole("TEACHER")
 						.requestMatchers(path("/api/admin"), path("/api/admin/**")).hasRole("ADMIN")
 						.requestMatchers(path("/api/student"), path("/api/student/**")).hasRole("STUDENT")
+						// F18: the SSH-recovery service account reaches ONLY these endpoints.
+						// It is deliberately kept off /api/admin/** (above) so a leaked cron
+						// token cannot drive the whole admin API — only report/list/feedback.
+						.requestMatchers(path("/api/agent"), path("/api/agent/**")).hasRole("AGENT")
 						.anyRequest().authenticated())
 				.exceptionHandling(ex -> ex
 						.authenticationEntryPoint((req, res, e) -> res.sendError(HttpStatus.UNAUTHORIZED.value()))

@@ -205,7 +205,9 @@ class StudentImportApprovalTest {
 				teamProvisioningView, studentDeletionView, folderProvisioningView, submissionScanView, enrollmentRepo,
 				null, null, org.mockito.Mockito.mock(AuditService.class),
 				org.mockito.Mockito.mock(StudentEmailService.class),
-				org.mockito.Mockito.mock(CourseArchiveView.class));
+				org.mockito.Mockito.mock(CourseArchiveView.class),
+				org.mockito.Mockito.mock(PasswordResetTokenService.class),
+				org.mockito.Mockito.mock(SshRecoveryEmailService.class));
 
 		svc.approve(opId, adminId);
 

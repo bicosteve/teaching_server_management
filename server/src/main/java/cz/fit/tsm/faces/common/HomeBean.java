@@ -78,6 +78,8 @@ public class HomeBean {
 			case TEACHER -> "/includes/nav-teacher.xhtml";
 			case STUDENT -> "/includes/nav-student.xhtml";
 			case TA -> "/includes/nav-teacher.xhtml";
+			// AGENT (F18 SSH-recovery service account) never renders a web nav.
+			case AGENT -> null;
 		};
 	}
 

@@ -42,6 +42,18 @@ def run_command(
 	)
 
 
+def run_root(command: list[str], *, timeout: int = COMMAND_TIMEOUT):
+    """Run a command DIRECTLY as the current user — no sudo, no password.
+
+    This is for the F18 SSH-recovery cron, which runs as root from root's
+    crontab: it already has the privilege and must not prompt. Deliberately
+    distinct from :func:`run_sudo` (interactive) so a cron never blocks on a
+    password prompt. Returns the completed process; the caller inspects
+    ``returncode``.
+    """
+    return run_command(command, timeout=timeout)
+
+
 def run_sudo(command: list[str], password: str) -> None:
 	"""Run command under sudo, reading password from stdin (not stored)."""
 	reported = list(command)
