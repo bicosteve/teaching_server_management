@@ -1,6 +1,7 @@
 package cz.fit.tsm.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -9,6 +10,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -132,6 +134,84 @@ class CourseArchiveServiceTest {
 
 		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
 				() -> service.requestArchive(COURSE_ID, TEACHER_ID));
+		assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
+	}
+
+	@Test
+	void requestUnarchive_archivedWithActiveStudents_enqueuesPendingUnarchiveOp() {
+		Course course = ownedCourse();
+		course.archive(Instant.now());
+		when(courseRepository.findByIdAndTeacherId(COURSE_ID, TEACHER_ID)).thenReturn(Optional.of(course));
+		UUID s1 = UUID.randomUUID();
+		when(enrollmentRepository.findByCourseId(COURSE_ID))
+				.thenReturn(List.of(new Enrollment(COURSE_ID, s1)));
+		when(userRepository.findAllById(any()))
+				.thenReturn(List.of(student(s1, "xnovak01", UserStatus.ACTIVE)));
+		when(operationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> {
+			ServerOperation op = inv.getArgument(0);
+			setId(op, OP_ID);
+			return op;
+		});
+
+		CourseArchiveService.ArchiveRequestResult result = service.requestUnarchive(COURSE_ID, TEACHER_ID);
+
+		assertEquals(CourseArchiveService.ArchiveRequestResult.QUEUED_OP, result);
+		verify(operationRepository).save(argThat(op ->
+				op.getType() == ServerOperationType.UNARCHIVE_COURSE
+				&& op.getStatus() == ServerOperationStatus.PENDING));
+		verify(operationCourseRepository).save(argThat((ServerOperationCourse link) ->
+				link.getOperationId().equals(OP_ID) && link.getCourseId().equals(COURSE_ID)));
+		// archived_at NOT cleared yet — only after the client confirms the unlock.
+		verify(courseRepository, never()).save(any(Course.class));
+		assertTrue(course.isArchived());
+	}
+
+	@Test
+	void requestUnarchive_noActiveStudents_flipsMetadata_clearsArchivedAt() {
+		Course course = ownedCourse();
+		course.archive(Instant.now());
+		when(courseRepository.findByIdAndTeacherId(COURSE_ID, TEACHER_ID)).thenReturn(Optional.of(course));
+		when(enrollmentRepository.findByCourseId(COURSE_ID)).thenReturn(List.of());
+
+		CourseArchiveService.ArchiveRequestResult result = service.requestUnarchive(COURSE_ID, TEACHER_ID);
+
+		assertEquals(CourseArchiveService.ArchiveRequestResult.FLIPPED, result);
+		verify(operationRepository, never()).save(any());
+		verify(courseRepository).save(course);
+		assertFalse(course.isArchived());
+	}
+
+	@Test
+	void requestUnarchive_alreadyActiveWithStudents_stillEnqueuesOp() {
+		// archived_at is already null (a straggler-retry) but there ARE active students
+		// whose accounts may be left locked -> must still enqueue an UNARCHIVE op, NOT
+		// short-circuit to a no-op.
+		Course course = ownedCourse(); // not archived
+		when(courseRepository.findByIdAndTeacherId(COURSE_ID, TEACHER_ID)).thenReturn(Optional.of(course));
+		UUID s1 = UUID.randomUUID();
+		when(enrollmentRepository.findByCourseId(COURSE_ID))
+				.thenReturn(List.of(new Enrollment(COURSE_ID, s1)));
+		when(userRepository.findAllById(any()))
+				.thenReturn(List.of(student(s1, "xnovak01", UserStatus.ACTIVE)));
+		when(operationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> {
+			ServerOperation op = inv.getArgument(0);
+			setId(op, OP_ID);
+			return op;
+		});
+
+		CourseArchiveService.ArchiveRequestResult result = service.requestUnarchive(COURSE_ID, TEACHER_ID);
+
+		assertEquals(CourseArchiveService.ArchiveRequestResult.QUEUED_OP, result);
+		verify(operationRepository).save(argThat(op ->
+				op.getType() == ServerOperationType.UNARCHIVE_COURSE));
+	}
+
+	@Test
+	void requestUnarchive_nonOwner_throws404() {
+		when(courseRepository.findByIdAndTeacherId(COURSE_ID, TEACHER_ID)).thenReturn(Optional.empty());
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+				() -> service.requestUnarchive(COURSE_ID, TEACHER_ID));
 		assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
 	}
 

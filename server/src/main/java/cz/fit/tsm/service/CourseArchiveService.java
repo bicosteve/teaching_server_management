@@ -98,6 +98,35 @@ public class CourseArchiveService {
 		return ArchiveRequestResult.QUEUED_OP;
 	}
 
+	/**
+	 * Unarchive a course — the mirror of {@link #requestArchive}. If there is at
+	 * least one ACTIVE enrolled student (an account to unlock), enqueue a PENDING
+	 * {@code UNARCHIVE_COURSE} op. Otherwise clear {@code archived_at} immediately.
+	 *
+	 * <p>Unlike archive, this is NOT short-circuited away when {@code archived_at}
+	 * is already null: that is deliberate so a partial-lock straggler (an account
+	 * left locked by a failed archive run) can be retried by re-requesting unarchive.
+	 *
+	 * @throws ResponseStatusException 404 if the course is not owned by the teacher.
+	 */
+	@Transactional
+	public ArchiveRequestResult requestUnarchive(UUID courseId, UUID teacherId) {
+		Course course = courseRepository.findByIdAndTeacherId(courseId, teacherId)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+
+		List<String> activeLogins = activeEnrolledLogins(courseId);
+		if (activeLogins.isEmpty()) {
+			course.unarchive();
+			courseRepository.save(course);
+			log.info("requestUnarchive: metadata flip (no active accounts) course={} teacher={}",
+					courseId, teacherId);
+			return ArchiveRequestResult.FLIPPED;
+		}
+
+		enqueue(ServerOperationType.UNARCHIVE_COURSE, courseId, teacherId);
+		return ArchiveRequestResult.QUEUED_OP;
+	}
+
 	/** Usernames of currently-ACTIVE students enrolled in the course. */
 	private List<String> activeEnrolledLogins(UUID courseId) {
 		List<UUID> studentIds = enrollmentRepository.findByCourseId(courseId).stream()
