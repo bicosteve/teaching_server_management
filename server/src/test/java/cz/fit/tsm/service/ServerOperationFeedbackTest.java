@@ -742,4 +742,54 @@ class ServerOperationFeedbackTest {
 		verify(teamImportService).executeApproved(eq(PROJECT_ID), eq(op), any());
 		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
 	}
+
+	/**
+	 * Fall-through (a): the linked project can no longer be resolved, so the
+	 * course is unknown. The guard cannot compute provisioned members, so it is
+	 * skipped and the op executes normally rather than being falsely rejected.
+	 */
+	@Test
+	void approvalProceedsWhenProjectVanished() {
+		ServerOperation op = approvedTeamsOpWithMemberS();
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationProjectRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationProject(OP_ID, PROJECT_ID)));
+		// Project row is gone -> course unresolved -> guard skipped.
+		when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.empty());
+
+		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("s"));
+
+		verify(teamImportService).executeApproved(eq(PROJECT_ID), eq(op), any());
+		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+		verify(studentTeamQuery, never()).provisionedStudentIds(any());
+	}
+
+	/**
+	 * Fall-through (b): a payload admission number no longer resolves to a user.
+	 * That row is skipped, so even an (unrelated) provisioned set cannot produce a
+	 * false conflict, and the op executes normally.
+	 */
+	@Test
+	void approvalProceedsWhenAdmissionNumberUnresolved() {
+		ServerOperation op = approvedTeamsOpWithMemberS();
+		Project project = new Project(COURSE_ID, "P1", "SOLO", java.time.Instant.now());
+		setIdViaReflection(project, PROJECT_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationProjectRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationProject(OP_ID, PROJECT_ID)));
+		when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(project));
+		// The payload's admission number no longer maps to a user -> row skipped.
+		when(userRepository.findByAdmissionNumber("A_S")).thenReturn(Optional.empty());
+		// Even if someone unrelated is provisioned, the skipped row cannot collide.
+		when(studentTeamQuery.provisionedStudentIds(COURSE_ID)).thenReturn(Set.of(STUDENT_S_ID));
+
+		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("s"));
+
+		verify(teamImportService).executeApproved(eq(PROJECT_ID), eq(op), any());
+		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+	}
 }
