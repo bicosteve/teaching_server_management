@@ -116,6 +116,25 @@
         </p:dataTable>
     </p:card>
 
+	<p:card rendered="#{teacherStudentBean.hasEmailLog}" styleClass="mt-3">
+		<h2 class="text-base font-medium m-0 mb-3">#{msg['f6.email.card.title']}</h2>
+		<p class="m-0 mb-3 text-xs font-normal text-color-secondary">#{msg['f6.email.hint']}</p>
+		<p:dataTable value="#{teacherStudentBean.emailLog}" var="mail"
+		             stripedRows="true" styleClass="w-full" tableStyle="width:100%; table-layout:fixed">
+			<p:column headerText="#{msg['f6.email.col.email']}" style="width:45%">
+				<span class="text-sm font-normal">#{mail.email()}</span>
+			</p:column>
+			<p:column headerText="#{msg['f6.email.col.status']}" style="width:20%">
+				<p:tag value="#{mail.status() eq 'SENT' ? msg['f6.email.status.sent'] : msg['f6.email.status.failed']}"
+				       severity="#{mail.status() eq 'SENT' ? 'success' : 'danger'}"/>
+			</p:column>
+			<p:column headerText="#{msg['f6.email.col.reason']}" style="width:35%">
+				<span class="block overflow-hidden white-space-nowrap text-overflow-ellipsis text-sm font-normal text-color-secondary"
+				      title="#{mail.error()}">#{mail.error()}</span>
+			</p:column>
+		</p:dataTable>
+	</p:card>
+
 	<p:card rendered="#{teacherStudentBean.importDiff ne null}" styleClass="mt-3">
 		<h2 class="text-base font-medium m-0 mb-3">#{msg['f5.diff.heading']}</h2>
 		<div class="flex flex-wrap gap-3 mb-2">
