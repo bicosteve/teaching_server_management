@@ -84,6 +84,40 @@ class TsmClient:
 			raise TypeError("Expected a server operation response")
 		return result
 
+	def report_ssh_lockout(self, login: str) -> dict[str, Any]:
+		"""F18: report a locked-out student to the AGENT endpoint.
+
+		Returns the server's ``{"status": ...}`` body. A suppressed report
+		(cooldown / in-progress) is still a 200 and returns normally; only a
+		real error (e.g. 400 invalid login) raises via ``raise_for_status``.
+		"""
+		result = self.post("/api/agent/ssh-lockouts", json={"login": login})
+		if not isinstance(result, dict):
+			raise TypeError("Expected a lockout-report status response")
+		return result
+
+	def list_ssh_recoveries(self) -> list[dict[str, Any]]:
+		"""F18: list APPROVED recoveries to drain, as ``[{id, login}, ...]``."""
+		result = self.get("/api/agent/recoveries")
+		if result is None:
+			return []
+		if not isinstance(result, list):
+			raise TypeError("Expected a list of ssh recoveries")
+		return result
+
+	def report_recovery_feedback(
+		self,
+		operation_id: str | UUID,
+		*,
+		success: bool,
+		execution_result: str | None = None,
+	) -> dict[str, Any] | None:
+		"""F18: post unlock feedback for one recovery to the AGENT endpoint."""
+		body: dict[str, Any] = {"success": success}
+		if execution_result is not None:
+			body["executionResult"] = truncate_execution_result(execution_result)
+		return self.post(f"/api/agent/recoveries/{operation_id}/feedback", json=body)
+
 	def report_scan_result(
 		self,
 		operation_id: str | UUID,
