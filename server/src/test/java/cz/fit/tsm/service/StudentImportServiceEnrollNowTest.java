@@ -56,6 +56,7 @@ class StudentImportServiceEnrollNowTest {
 	private UserRepository userRepositoryForImport;
 	private PendingOperationGuard pendingGuard;
 	private StudentEmailService emailService;
+	private AuditService auditService;
 	private StudentImportService service;
 
 	@BeforeEach
@@ -71,10 +72,21 @@ class StudentImportServiceEnrollNowTest {
 		userRepositoryForImport = Mockito.mock(UserRepository.class);
 		pendingGuard = Mockito.mock(PendingOperationGuard.class);
 		emailService = Mockito.mock(StudentEmailService.class);
+		auditService = Mockito.mock(AuditService.class);
 
 		when(courseRepository.findByIdAndTeacherId(COURSE_ID, TEACHER_ID))
 				.thenReturn(Optional.of(new Course(TEACHER_ID, "OS", null, "2026", null)));
-		when(operationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		// Mirror a real persist: assign a DB-generated id on first save so audit logging
+		// (which reads op.getId()) sees a non-null id, as it would in production.
+		when(operationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> {
+			ServerOperation op = inv.getArgument(0);
+			if (op.getId() == null) {
+				java.lang.reflect.Field f = ServerOperation.class.getDeclaredField("id");
+				f.setAccessible(true);
+				f.set(op, UUID.randomUUID());
+			}
+			return op;
+		});
 		when(diffService.diff(any(), any()))
 				.thenReturn(new StudentImportDiff(List.of(), List.of(), List.of(), List.of()));
 		// Row importer stubs: new users get created + a set-password link.
@@ -96,7 +108,8 @@ class StudentImportServiceEnrollNowTest {
 				userRepository, enrollmentRepository, passwordEncoder, tokenService);
 		service = new StudentImportService(rowImporter, courseRepository, new StudentCsvParser(),
 				operationRepository, operationCourseRepository, diffService, userRepositoryForImport,
-				enrollmentRepository, Mockito.mock(CourseMutationGuard.class), pendingGuard, emailService);
+				enrollmentRepository, Mockito.mock(CourseMutationGuard.class), pendingGuard, emailService,
+				auditService);
 	}
 
 	private static InputStream csv(String content) {
@@ -125,6 +138,10 @@ class StudentImportServiceEnrollNowTest {
 		assertEquals(ServerOperationStatus.COMPLETED, op.getValue().getStatus());
 		verify(operationCourseRepository).save(any());
 
+		// F15: an append-only audit row is written for the teacher's immediate enroll.
+		verify(auditService).record(org.mockito.ArgumentMatchers.eq(TEACHER_ID),
+				org.mockito.ArgumentMatchers.contains("ENROLLED IMPORT_STUDENTS"));
+
 		// The duplicate-pending guard is NEVER consulted for an immediate enroll.
 		verifyNoInteractions(pendingGuard);
 	}
@@ -149,7 +166,10 @@ class StudentImportServiceEnrollNowTest {
 	@Test
 	void enrollNow_oneRowThrows_otherRowsStillEnroll_opCompleted() {
 		// Make the FIRST student's save blow up; the batch must survive — the second
-		// row still enrols, and the import still completes (per-row isolation).
+		// row still enrols, and the import still completes. NOTE: this is a unit test
+		// with a raw (unproxied) StudentRowImporter, so it proves the batch-level
+		// try/catch continues past a failed row; it does NOT exercise the per-row
+		// REQUIRES_NEW rollback (that needs a proxied integration test — see follow-up).
 		when(userRepository.save(org.mockito.ArgumentMatchers.argThat(
 				u -> u != null && "Sam".equals(u.getFirstName()))))
 				.thenThrow(new RuntimeException("boom"));

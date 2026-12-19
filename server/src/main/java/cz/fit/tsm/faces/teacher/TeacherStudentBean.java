@@ -11,6 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import org.primefaces.event.FileUploadEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
@@ -51,6 +53,8 @@ import jakarta.inject.Named;
 public class TeacherStudentBean implements Serializable {
 
 	private static final long serialVersionUID = 1L;
+
+	private static final Logger log = LoggerFactory.getLogger(TeacherStudentBean.class);
 
 	private final StudentImportService studentImportService;
 	private final EnrollmentQueryService enrollmentQueryService;
@@ -146,6 +150,12 @@ public class TeacherStudentBean implements Serializable {
 			Messages.error(ex.getReason() != null ? ex.getReason() : Messages.get("f1.import.failed"));
 		}
 		catch (IOException ex) {
+			Messages.errorKey("f1.import.failed");
+		}
+		// Any other failure (e.g. the live diff or payload decode throwing) rolls back
+		// the enrollment transaction; show a localized error instead of a raw 500 page.
+		catch (RuntimeException ex) {
+			log.error("register: immediate enroll failed course={}", course.id(), ex);
 			Messages.errorKey("f1.import.failed");
 		}
 	}

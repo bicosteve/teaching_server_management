@@ -74,7 +74,7 @@
 
     <p:card rendered="#{teacherStudentBean.hasResult}">
         <div class="flex align-items-center justify-content-between gap-2 flex-wrap mb-3">
-            <h2 class="text-base font-medium m-0">#{msg['f1.import.submittedForApproval']}</h2>
+            <h2 class="text-base font-medium m-0">#{msg['f1.import.resultsHeading']}</h2>
             <h:outputLink value="#{request.contextPath}/teacher/import-credentials"
                           rendered="#{teacherStudentBean.hasCredentials}"
                           styleClass="ui-button ui-widget ui-state-default ui-corner-all ui-button-outlined ui-button-sm ui-button-text-icon-left no-underline">

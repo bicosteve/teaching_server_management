@@ -70,13 +70,15 @@ public class StudentImportService {
 	private final CourseMutationGuard mutationGuard;
 	private final PendingOperationGuard pendingGuard;
 	private final StudentEmailService emailService;
+	private final AuditService auditService;
 
 	public StudentImportService(StudentRowImporter rowImporter, CourseRepository courseRepository,
 			StudentCsvParser parser, ServerOperationRepository operationRepository,
 			ServerOperationCourseRepository operationCourseRepository,
 			StudentImportDiffService diffService, UserRepository userRepository,
 			EnrollmentRepository enrollmentRepository, CourseMutationGuard mutationGuard,
-			PendingOperationGuard pendingGuard, StudentEmailService emailService) {
+			PendingOperationGuard pendingGuard, StudentEmailService emailService,
+			AuditService auditService) {
 		this.rowImporter = rowImporter;
 		this.courseRepository = courseRepository;
 		this.parser = parser;
@@ -88,6 +90,7 @@ public class StudentImportService {
 		this.mutationGuard = mutationGuard;
 		this.pendingGuard = pendingGuard;
 		this.emailService = emailService;
+		this.auditService = auditService;
 	}
 
 	/**
@@ -102,7 +105,15 @@ public class StudentImportService {
 	 * Validates an uploaded CSV and enqueues a PENDING IMPORT_STUDENTS operation
 	 * for admin approval. Creates no users. Returns a preview: the valid rows as
 	 * {@code PENDING} and any parse errors as {@code ERROR}.
+	 *
+	 * <p><b>No longer wired into either entry point</b> — both the JSF Register
+	 * action and the REST import endpoint now call {@link #enrollNow} (teacher owns
+	 * registration, no admin approval). Retained only for its unit tests and as the
+	 * documented shape that {@code TeamImportService.requestImport} still mirrors.
+	 *
+	 * @deprecated superseded by {@link #enrollNow}; nothing in production calls this.
 	 */
+	@Deprecated
 	@Transactional
 	public StudentImportResultResponse requestImport(UUID courseId, UUID teacherId, InputStream csv) {
 		cz.fit.tsm.model.Course course = courseRepository.findByIdAndTeacherId(courseId, teacherId)
@@ -163,13 +174,23 @@ public class StudentImportService {
 
 		// Do the real enrollment work (create/update users, enroll ACTIVE, issue
 		// set-password links, withdraw-missing + restore-reappearing via the diff).
-		// null = import all valid rows (no provisioned-logins filter).
+		// null = import all valid rows (no provisioned-logins filter). We call the
+		// INTERNAL method (not the REQUIRES_NEW public executeApproved) on purpose: here
+		// the enrollment + op mark must commit as ONE atomic unit with this method's
+		// transaction. Per-row isolation still holds — each row runs in its own
+		// REQUIRES_NEW transaction inside the separate StudentRowImporter bean.
 		ImportExecutionResult result = executeApprovedInternal(courseId, saved, null);
 
-		// Record the completed import for audit + downstream features, then send the
-		// credential emails (best-effort; never throws — see sendCredentialEmails).
+		// Record the completed import for audit + downstream features. F15: write an
+		// append-only audit row too (the admin-approval path recorded GENERATED/CONFIRMED;
+		// with no approval step, the teacher's immediate enroll is the auditable event).
+		// AuditService.record joins THIS transaction, so the audit row commits iff the
+		// enrollment does.
 		saved.markCompleted(IssuedCredentialCodec.encode(result.credentials()));
 		operationRepository.save(saved);
+		auditService.record(teacherId, "ENROLLED " + ServerOperationType.IMPORT_STUDENTS.name()
+				+ " (op " + saved.getId().toString().substring(0, 8) + ")");
+		// Emails last, best-effort; never throws (see sendCredentialEmails).
 		emailService.sendCredentialEmails(saved.getId(), result.credentials());
 
 		log.info("enrollNow: course={} op={} enrolled immediately created={} total={}",
