@@ -1,0 +1,145 @@
+<ui:composition xmlns="http://www.w3.org/1999/xhtml"
+                xmlns:ui="jakarta.faces.facelets"
+                xmlns:h="jakarta.faces.html"
+                xmlns:f="jakarta.faces.core"
+                xmlns:p="http://primefaces.org/ui">
+    <p:messages id="studentTeamMessages" showDetail="false" closable="true" styleClass="mb-3"/>
+    <ui:include src="/includes/page-header.xhtml">
+        <ui:param name="title" value="#{msg['student.team.heading']}"/>
+        <ui:param name="subtitle" value="#{msg['student.team.subtitle']}"/>
+    </ui:include>
+
+    <!-- Not logged in / no active courses: empty states, never errors. -->
+    <p:card rendered="#{not studentTeamBean.hasActiveCourses}">
+        <p class="m-0 text-sm font-normal text-color-secondary">#{msg['student.team.empty']}</p>
+    </p:card>
+
+    <!-- Course selector. -->
+    <p:card rendered="#{studentTeamBean.hasActiveCourses}" styleClass="mb-3">
+        <h2 class="text-base font-medium m-0 mb-3">#{msg['student.team.chooseCourse']}</h2>
+        <p:dataTable value="#{studentTeamBean.myActiveCourses}" var="c"
+                     stripedRows="true" styleClass="w-full" tableStyle="width:100%; table-layout:fixed">
+            <p:column headerText="#{msg['student.team.col.course']}" style="width:70%">
+                <span class="text-sm font-normal">#{c.courseName()}</span>
+            </p:column>
+            <p:column headerText="" style="width:30%">
+                <p:commandButton value="#{msg['student.team.manage']}" icon="pi pi-users"
+                                 styleClass="ui-button-sm ui-button-outlined"
+                                 process="@this"
+                                 actionListener="#{studentTeamBean.selectCourse(c.courseId())}"
+                                 update=":appShell:appContent"/>
+            </p:column>
+        </p:dataTable>
+    </p:card>
+
+    <!-- Selected course: current team OR register panel. -->
+    <ui:fragment rendered="#{studentTeamBean.courseSelected}">
+
+        <!-- Current team present. -->
+        <p:card rendered="#{studentTeamBean.hasTeam}" styleClass="mb-3">
+            <div class="flex align-items-center justify-content-between mb-3">
+                <h2 class="text-base font-medium m-0">#{studentTeamBean.selectedCourseName}</h2>
+                <p:tag value="#{msg['studentTeam.status.'.concat(studentTeamBean.myTeam.status().name())]}"
+                       severity="#{studentTeamBean.myTeam.status().name() eq 'PROVISIONED' ? 'success' : 'warning'}"/>
+            </div>
+            <p class="m-0 mb-2 text-sm font-normal">
+                <span class="text-color-secondary">#{msg['student.team.name']}: </span>
+                <span class="font-medium">#{studentTeamBean.myTeam.teamName()}</span>
+            </p>
+            <h3 class="text-sm font-medium m-0 mb-2 mt-3">#{msg['student.team.members']}</h3>
+            <ul class="list-none p-0 m-0 mb-3">
+                <ui:repeat value="#{studentTeamBean.myTeam.members()}" var="member">
+                    <li class="text-sm font-normal mb-1">
+                        <span class="font-medium">#{member.fullName()}</span>
+                        <span class="text-color-secondary"> (#{member.username()})</span>
+                    </li>
+                </ui:repeat>
+            </ul>
+            <div class="flex gap-2 flex-wrap">
+                <p:commandButton value="#{msg['student.team.withdraw']}" icon="pi pi-times"
+                                 styleClass="ui-button-sm ui-button-danger ui-button-outlined"
+                                 process="@this"
+                                 action="#{studentTeamBean.withdraw}"
+                                 update=":appShell:appContent"/>
+            </div>
+        </p:card>
+
+        <!-- Edit roster / attach (team present). -->
+        <p:card rendered="#{studentTeamBean.hasTeam}" styleClass="mb-3">
+            <h2 class="text-base font-medium m-0 mb-3">#{msg['student.team.editHeading']}</h2>
+            <div class="flex flex-column gap-3">
+                <div class="flex flex-column gap-1">
+                    <label for="editProject" class="text-sm font-normal text-color-secondary">#{msg['student.team.pickProject']}</label>
+                    <p:selectOneMenu id="editProject" value="#{studentTeamBean.selectedProjectId}"
+                                     styleClass="w-full">
+                        <f:selectItem itemLabel="#{msg['student.team.noProject']}" itemValue="#{null}"/>
+                        <f:selectItems value="#{studentTeamBean.courseProjects}" var="proj"
+                                       itemLabel="#{proj.name()}" itemValue="#{proj.id()}"/>
+                    </p:selectOneMenu>
+                </div>
+                <div class="flex flex-column gap-1">
+                    <label for="editMembers" class="text-sm font-normal text-color-secondary">#{msg['student.team.pickTeammates']}</label>
+                    <p:selectCheckboxMenu id="editMembers" value="#{studentTeamBean.selectedMemberIds}"
+                                          label="#{msg['student.team.pickTeammates']}"
+                                          styleClass="w-full" filter="true" multiple="true"
+                                          emptyLabel="#{msg['student.team.noCandidates']}">
+                        <f:selectItems value="#{studentTeamBean.candidates}" var="cand"
+                                       itemLabel="#{cand.firstName()} #{cand.lastName()} (#{cand.username()})"
+                                       itemValue="#{cand.id()}"/>
+                    </p:selectCheckboxMenu>
+                </div>
+                <div class="flex gap-2 flex-wrap">
+                    <p:commandButton value="#{msg['student.team.saveRoster']}" icon="pi pi-save"
+                                     styleClass="ui-button-sm"
+                                     process="@this editProject editMembers"
+                                     action="#{studentTeamBean.saveRoster}"
+                                     update=":appShell:appContent"/>
+                    <p:commandButton value="#{msg['student.team.attach']}" icon="pi pi-link"
+                                     styleClass="ui-button-sm ui-button-outlined"
+                                     process="@this editProject editMembers"
+                                     action="#{studentTeamBean.attach}"
+                                     update=":appShell:appContent"/>
+                </div>
+            </div>
+        </p:card>
+
+        <!-- No team yet: register panel. -->
+        <p:card rendered="#{not studentTeamBean.hasTeam}" styleClass="mb-3">
+            <h2 class="text-base font-medium m-0 mb-3">#{msg['student.team.registerHeading']}</h2>
+            <p class="m-0 mb-3 text-sm font-normal text-color-secondary">#{studentTeamBean.selectedCourseName}</p>
+            <div class="flex flex-column gap-3">
+                <div class="flex flex-column gap-1">
+                    <label for="newProject" class="text-sm font-normal text-color-secondary">#{msg['student.team.pickProject']}</label>
+                    <p:selectOneMenu id="newProject" value="#{studentTeamBean.selectedProjectId}"
+                                     styleClass="w-full">
+                        <f:selectItem itemLabel="#{msg['student.team.noProject']}" itemValue="#{null}"/>
+                        <f:selectItems value="#{studentTeamBean.courseProjects}" var="proj"
+                                       itemLabel="#{proj.name()}" itemValue="#{proj.id()}"/>
+                    </p:selectOneMenu>
+                </div>
+                <div class="flex flex-column gap-1">
+                    <label for="newMembers" class="text-sm font-normal text-color-secondary">#{msg['student.team.pickTeammates']}</label>
+                    <h:panelGroup rendered="#{empty studentTeamBean.candidates}">
+                        <span class="text-sm font-normal text-color-secondary">#{msg['student.team.noCandidates']}</span>
+                    </h:panelGroup>
+                    <p:selectCheckboxMenu id="newMembers" value="#{studentTeamBean.selectedMemberIds}"
+                                          label="#{msg['student.team.pickTeammates']}"
+                                          styleClass="w-full" filter="true" multiple="true"
+                                          emptyLabel="#{msg['student.team.noCandidates']}"
+                                          rendered="#{not empty studentTeamBean.candidates}">
+                        <f:selectItems value="#{studentTeamBean.candidates}" var="cand"
+                                       itemLabel="#{cand.firstName()} #{cand.lastName()} (#{cand.username()})"
+                                       itemValue="#{cand.id()}"/>
+                    </p:selectCheckboxMenu>
+                </div>
+                <div class="flex gap-2 flex-wrap">
+                    <p:commandButton value="#{msg['student.team.register']}" icon="pi pi-check"
+                                     styleClass="ui-button-sm"
+                                     process="@this newProject newMembers"
+                                     action="#{studentTeamBean.register}"
+                                     update=":appShell:appContent"/>
+                </div>
+            </div>
+        </p:card>
+    </ui:fragment>
+</ui:composition>
