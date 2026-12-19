@@ -27,6 +27,7 @@ import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.repository.CourseRepository;
 import cz.fit.tsm.repository.EnrollmentRepository;
+import cz.fit.tsm.repository.ProjectRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
@@ -90,7 +91,9 @@ class SshRecoveryFeedbackTest {
                 Mockito.mock(StudentEmailService.class),
                 Mockito.mock(CourseArchiveView.class),
                 passwordResetTokenService,
-                sshRecoveryEmailService);
+                sshRecoveryEmailService,
+                Mockito.mock(StudentTeamQuery.class),
+                Mockito.mock(ProjectRepository.class));
     }
 
     private ServerOperation approvedRecoveryOp() {

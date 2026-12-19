@@ -27,6 +27,7 @@ import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.model.ServerOperationType;
 import cz.fit.tsm.repository.CourseRepository;
 import cz.fit.tsm.repository.EnrollmentRepository;
+import cz.fit.tsm.repository.ProjectRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
@@ -98,7 +99,9 @@ class AuditLoggingTest {
 				studentEmailService,
 				Mockito.mock(CourseArchiveView.class),
 				Mockito.mock(PasswordResetTokenService.class),
-				Mockito.mock(SshRecoveryEmailService.class));
+				Mockito.mock(SshRecoveryEmailService.class),
+				Mockito.mock(StudentTeamQuery.class),
+				Mockito.mock(ProjectRepository.class));
 		when(serverOperationRepository.save(any(ServerOperation.class)))
 				.thenAnswer(inv -> inv.getArgument(0));
 	}

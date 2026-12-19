@@ -24,6 +24,7 @@ import cz.fit.tsm.repository.ProjectRepository;
 import cz.fit.tsm.repository.TeamRepository;
 import cz.fit.tsm.service.FirewallRuleService;
 import cz.fit.tsm.service.ProjectService;
+import cz.fit.tsm.service.StudentTeamQuery;
 import cz.fit.tsm.service.TeamImportService;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
@@ -69,7 +70,8 @@ class TeacherProjectBeanTest {
         firewallRulesRepository = mock(FirewallRulesRepository.class);
         return new TeacherProjectBean(projectService, mock(TeamImportService.class),
                 mock(ProjectRepository.class), homeBean, courseBean,
-                firewallRuleService, teamRepository, firewallRulesRepository);
+                firewallRuleService, teamRepository, firewallRulesRepository,
+				mock(StudentTeamQuery.class));
     }
 
     private HomeBean teacherHome() {

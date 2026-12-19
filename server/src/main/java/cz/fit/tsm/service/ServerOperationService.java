@@ -20,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 import cz.fit.tsm.dto.ServerOperationResponse;
 import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.CourseStatus;
+import cz.fit.tsm.model.Project;
 import cz.fit.tsm.model.Enrollment;
 import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.FirewallRules;
@@ -39,6 +40,7 @@ import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.ServerOperationTeamRepository;
+import cz.fit.tsm.repository.ProjectRepository;
 import cz.fit.tsm.repository.UserRepository;
 
 @Service
@@ -65,6 +67,8 @@ public class ServerOperationService {
 	private final StudentEmailService studentEmailService;
 	private final PasswordResetTokenService passwordResetTokenService;
 	private final SshRecoveryEmailService sshRecoveryEmailService;
+	private final StudentTeamQuery studentTeamQuery;
+	private final ProjectRepository projectRepository;
 
 	public ServerOperationService(ServerOperationRepository serverOperationRepository,
 			ServerOperationCourseRepository serverOperationCourseRepository,
@@ -84,7 +88,9 @@ public class ServerOperationService {
 			StudentEmailService studentEmailService,
 			CourseArchiveView courseArchiveView,
 			PasswordResetTokenService passwordResetTokenService,
-			SshRecoveryEmailService sshRecoveryEmailService) {
+			SshRecoveryEmailService sshRecoveryEmailService,
+			StudentTeamQuery studentTeamQuery,
+			ProjectRepository projectRepository) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
 		this.serverOperationProjectRepository = serverOperationProjectRepository;
@@ -104,6 +110,8 @@ public class ServerOperationService {
 		this.courseArchiveView = courseArchiveView;
 		this.passwordResetTokenService = passwordResetTokenService;
 		this.sshRecoveryEmailService = sshRecoveryEmailService;
+		this.studentTeamQuery = studentTeamQuery;
+		this.projectRepository = projectRepository;
 	}
 
 	@Transactional(readOnly = true)
@@ -236,6 +244,32 @@ public class ServerOperationService {
 							.map(ServerOperationProject::getProjectId)
 							.orElseThrow(() -> new IllegalStateException(
 									"IMPORT_TEAMS operation " + operationId + " has no linked project"));
+					// Approval-time race resolver: "one team per student per course" is
+					// enforced best-effort at request time, so two PENDING team ops can
+					// each claim the same member. Resolve the collision HERE, when this op
+					// is executed: if any member this op would provision is ALREADY on a
+					// real (earlier-approved) team in the same course, reject this op rather
+					// than double-assign. Mirrors the archived-course short-circuit above.
+					UUID courseId = projectRepository.findById(projectId)
+							.map(Project::getCourseId)
+							.orElse(null);
+					// A missing project means we cannot resolve the course — skip the guard
+					// and fall through to the normal execute rather than block the op.
+					if (courseId != null) {
+						Set<UUID> alreadyProvisioned = studentTeamQuery.provisionedStudentIds(courseId);
+						boolean conflict = TeamImportPayload.decodeRows(operation.getPayload()).stream()
+								.map(row -> userRepository.findByAdmissionNumber(row.admissionNumber())
+										.map(User::getId)
+										.orElse(null))
+								.anyMatch(studentId -> studentId != null && alreadyProvisioned.contains(studentId));
+						if (conflict) {
+							operation.markFailed("operation.skipped.memberAlreadyTeamed");
+							serverOperationRepository.save(operation);
+							log.warn("reportExecutionFeedback: skipped team op={} — a member is already "
+									+ "provisioned on an earlier-approved team in course={}", operationId, courseId);
+							return get(operationId);
+						}
+					}
 					// Same null-means-nobody coercion as IMPORT_STUDENTS: on the feedback path a
 					// missing provisionedLogins must import NOBODY, not everybody.
 					List<String> effectiveLogins = provisionedLogins != null ? provisionedLogins : List.of();

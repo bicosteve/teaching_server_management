@@ -1,69 +1,234 @@
-# Teaching Server Management - developer Makefile
+# =============================================================================
+# Teaching Server Management — developer & local-testing Makefile
+# =============================================================================
 #
-# Runs the project without depending on the IntelliJ/IDE environment.
-# Pins JDK 25 (Temurin) for Maven and loads variables from the root .env
-# so the host-run Spring Boot server sees them (Spring does not read .env
-# on its own - only Docker Compose does).
+# Primary path is Docker-for-everything: `make up` starts Postgres + the server
+# with schema and seed data loaded automatically. You only need Docker.
+#
+# Quick start (first run):
+#   make env      # create .env from the example (once)
+#   make up       # build + start Postgres and the server
+#   make health   # wait until the server answers
+#   open http://localhost:8080/login
+#   # log in as  admin / password   (also: teacher / password, student / password)
+#
+# Day to day:
+#   make logs     # follow server logs
+#   make down     # stop the stack (keeps the DB volume)
+#   make reset    # stop + wipe the DB volume + rebuild from scratch
+#
+# Clients:
+#   make client   # interactive admin TUI (Python)
+#   make cron-dry # F18 SSH-recovery agent, dry run (no root, no changes)
+#
+# Tests:
+#   make test         # server + client test suites
+#   make test-server
+#   make test-client
+#
+# Host-run alternative (no Docker server; needs JDK 25 + local Postgres):
+#   make run      # mvnw spring-boot:run on the host, reading .env
+# -----------------------------------------------------------------------------
 
-# --- Configuration ---------------------------------------------------------
+# --- Configuration -----------------------------------------------------------
 
-# Resolve a JDK 25 via the macOS java_home helper. Override on the command
-# line if needed, e.g.  make run JAVA_HOME=/path/to/jdk-25
+SERVER_DIR  := server
+CLIENT_DIR  := client
+ENV_FILE    := .env
+ENV_EXAMPLE := .env.example
+COMPOSE     := docker compose
+MVNW        := ./mvnw
+
+# JDK 25 for the host-run (`make run`) and host test path. Override with
+# JAVA_HOME=/path/to/jdk-25 on the command line if auto-detection fails.
 JAVA_HOME ?= $(shell /usr/libexec/java_home -v 25 2>/dev/null)
-
-SERVER_DIR := server
-CLIENT_DIR := client
-ENV_FILE   := .env
-MVNW       := ./mvnw
-
-# Export JAVA_HOME to every recipe so mvnw uses JDK 25 instead of the
-# default host java (which may be an older version).
 export JAVA_HOME
 
-# Load .env for server targets. 'set -a' marks the sourced variables for
-# export so the JVM/Spring can resolve ${SPRING_DATASOURCE_URL} etc.
+# Source .env into host recipes (host-run server, host tests, psql helpers).
+# `set -a` exports the sourced vars so the JVM/psql can resolve them.
 LOAD_ENV = set -a; . "$(abspath $(ENV_FILE))"; set +a
+
+# Base URL the clients and health check talk to.
+BASE_URL ?= http://localhost:8080
 
 .DEFAULT_GOAL := help
 
-# --- Guards ----------------------------------------------------------------
+# --- Guards ------------------------------------------------------------------
 
-.PHONY: check-java check-env
-
-check-java:
-	@if [ -z "$(JAVA_HOME)" ]; then \
-		echo "ERROR: JDK 25 not found via '/usr/libexec/java_home -v 25'."; \
-		echo "       Install it (e.g. 'brew install --cask temurin@25') or pass"; \
-		echo "       JAVA_HOME=/path/to/jdk-25 on the command line."; \
-		exit 1; \
-	fi
-	@echo "Using JAVA_HOME=$(JAVA_HOME)"
+.PHONY: check-env check-docker check-java
 
 check-env:
 	@if [ ! -f "$(ENV_FILE)" ]; then \
-		echo "ERROR: $(ENV_FILE) not found. Copy it from the example:"; \
-		echo "       cp .env.example .env   # then fill in the values"; \
-		exit 1; \
+	  echo "ERROR: $(ENV_FILE) not found. Create it with:  make env"; \
+	  exit 1; \
 	fi
 
-# --- Server ----------------------------------------------------------------
+check-docker:
+	@command -v docker >/dev/null 2>&1 || { \
+	  echo "ERROR: docker not found. Install Docker Desktop and start it."; exit 1; }
+	@docker info >/dev/null 2>&1 || { \
+	  echo "ERROR: Docker daemon not running. Start Docker Desktop and retry."; exit 1; }
 
-.PHONY: run compile test package clean
+check-java:
+	@if [ -z "$(JAVA_HOME)" ]; then \
+	  echo "ERROR: JDK 25 not found via '/usr/libexec/java_home -v 25'."; \
+	  echo "       Install it (brew install --cask temurin@25) or pass"; \
+	  echo "       JAVA_HOME=/path/to/jdk-25 on the command line."; \
+	  exit 1; \
+	fi
+	@echo "Using JAVA_HOME=$(JAVA_HOME)"
 
-## run: start the Spring Boot server on the host (JDK 25 + .env)
+# --- Environment -------------------------------------------------------------
+
+.PHONY: env
+
+## env: create .env from .env.example (if missing)
+env:
+	@if [ -f "$(ENV_FILE)" ]; then \
+	  echo "$(ENV_FILE) already exists — leaving it untouched."; \
+	else \
+	  cp "$(ENV_EXAMPLE)" "$(ENV_FILE)"; \
+	  echo "Created $(ENV_FILE) from $(ENV_EXAMPLE)."; \
+	  echo "NOTE: fill in / review the values before 'make up'."; \
+	fi
+
+# --- Full stack (Docker) -----------------------------------------------------
+
+.PHONY: up up-build down stop logs ps reset restart
+
+## up: build + start the full stack (Postgres + server) in the background
+up: check-docker check-env
+	$(COMPOSE) up --build -d
+	@echo
+	@echo "Stack starting. Watch logs with 'make logs', or wait with 'make health'."
+	@echo "Then open $(BASE_URL)/login  (admin / password)."
+
+## up-fg: start the stack in the foreground (Ctrl-C to stop)
+up-fg: check-docker check-env
+	$(COMPOSE) up --build
+
+## down: stop and remove the stack (KEEPS the database volume)
+down: check-docker
+	$(COMPOSE) down
+
+## stop: stop containers without removing them
+stop: check-docker
+	$(COMPOSE) stop
+
+## restart: restart just the server container
+restart: check-docker
+	$(COMPOSE) restart server
+
+## reset: stop, DELETE the DB volume, and rebuild from a clean slate
+reset: check-docker
+	$(COMPOSE) down -v
+	$(COMPOSE) up --build -d
+	@echo "Fresh stack started (schema + seed reloaded)."
+
+## logs: follow the server logs
+logs: check-docker
+	$(COMPOSE) logs -f server
+
+## logs-db: follow the database logs
+logs-db: check-docker
+	$(COMPOSE) logs -f db
+
+## ps: show stack status
+ps: check-docker
+	$(COMPOSE) ps
+
+# --- Health / readiness ------------------------------------------------------
+
+.PHONY: health
+
+## health: poll the server until the login page responds (up to ~90s)
+health:
+	@echo "Waiting for $(BASE_URL)/login ..."
+	@for i in $$(seq 1 45); do \
+	  code=$$(curl -s -o /dev/null -w '%{http_code}' "$(BASE_URL)/login" 2>/dev/null || echo 000); \
+	  if [ "$$code" = "200" ]; then echo "Server is up (HTTP 200)."; exit 0; fi; \
+	  printf '.'; sleep 2; \
+	done; \
+	echo; echo "Server did not become ready in time. Check 'make logs'."; exit 1
+
+# --- Database (dockerized Postgres) ------------------------------------------
+# In dev MODE the server entrypoint runs seed-users.sh + seed-courses.sh for
+# you, and compose loads init-db.sql on first boot. These targets are for
+# re-seeding or inspecting a running stack by hand.
+
+.PHONY: db-shell db-seed db-reset-seed
+
+## db-shell: open a psql shell inside the running db container
+db-shell: check-docker check-env
+	@$(LOAD_ENV); $(COMPOSE) exec db psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+
+## db-seed: (re)load the seed users + courses into the running db container
+db-seed: check-docker check-env
+	@$(LOAD_ENV); \
+	$(COMPOSE) exec -T db psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" < $(SERVER_DIR)/scripts/seed-users.sql; \
+	$(COMPOSE) exec -T db psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" < $(SERVER_DIR)/scripts/seed-courses.sql; \
+	echo "Seed users + courses loaded."
+
+# --- Clients -----------------------------------------------------------------
+
+.PHONY: venv client cron-help cron-run
+
+## venv: create the client virtualenv and install dependencies
+venv:
+	cd $(CLIENT_DIR) && python3 -m venv .venv && \
+	  . .venv/bin/activate && pip install -q -r requirements.txt && \
+	  echo "Client venv ready: $(CLIENT_DIR)/.venv"
+
+## client: run the interactive admin TUI (needs the server up)
+client:
+	cd $(CLIENT_DIR) && \
+	  { [ -d .venv ] && . .venv/bin/activate || true; } && \
+	  python3 main.py --base-url $(BASE_URL)
+
+## cron-help: show the F18 SSH-recovery agent usage (no root, no changes)
+cron-help:
+	cd $(CLIENT_DIR) && \
+	  { [ -d .venv ] && . .venv/bin/activate || true; } && \
+	  python3 ssh_recovery_cron.py --help
+
+## cron-run: run one F18 recovery tick using CONFIG=/path/to/agent.conf
+# Reads faillock (needs root on a real host) and talks to the server. Provide a
+# config file with base_url/username/password; see client/README.md.
+cron-run:
+	@[ -n "$(CONFIG)" ] || { echo "Usage: make cron-run CONFIG=/path/to/agent.conf"; exit 1; }
+	cd $(CLIENT_DIR) && \
+	  { [ -d .venv ] && . .venv/bin/activate || true; } && \
+	  python3 ssh_recovery_cron.py --config "$(CONFIG)"
+
+# --- Tests -------------------------------------------------------------------
+
+.PHONY: test test-server test-client
+
+## test: run both the server and client test suites
+test: test-server test-client
+
+## test-server: run the server test suite (host JDK 25 + .env)
+test-server: check-java check-env
+	cd $(SERVER_DIR) && $(LOAD_ENV); $(MVNW) test
+
+## test-client: run the client test suite (pytest in the client venv)
+test-client:
+	cd $(CLIENT_DIR) && \
+	  { [ -d .venv ] && . .venv/bin/activate || true; } && \
+	  python3 -m pytest -q
+
+# --- Host-run server (no Docker; JDK 25 + local Postgres) ---------------------
+
+.PHONY: run compile package clean
+
+## run: start the server on the host via mvnw (reads .env, needs JDK 25)
 run: check-java check-env
-	@echo "Starting server (spring-boot:run)..."
+	@echo "Starting server (spring-boot:run) on the host..."
 	cd $(SERVER_DIR) && $(LOAD_ENV); $(MVNW) spring-boot:run
 
 ## compile: compile the server without running it
 compile: check-java
 	cd $(SERVER_DIR) && $(MVNW) -q -DskipTests compile
-
-## test: run the server test suite
-# Loads .env so the full-context @SpringBootTest (contextLoads) can reach the
-# database; the pure unit tests do not need it, but the suite runs as one.
-test: check-java check-env
-	cd $(SERVER_DIR) && $(LOAD_ENV); $(MVNW) test
 
 ## package: build the runnable jar (skips tests)
 package: check-java
@@ -73,57 +238,15 @@ package: check-java
 clean: check-java
 	cd $(SERVER_DIR) && $(MVNW) clean
 
-# --- Database (local Postgres) ---------------------------------------------
-
-.PHONY: db-init db-seed
-
-## db-init: load the schema into the DB named in .env (SPRING_DATASOURCE_URL)
-db-init: check-env
-	@$(LOAD_ENV); \
-	db=$$(printf '%s' "$$SPRING_DATASOURCE_URL" | sed -E 's#.*/([^/?]+).*#\1#'); \
-	echo "Loading schema into database '$$db'..."; \
-	psql -d "$$db" -f $(SERVER_DIR)/scripts/init-db.sql
-
-## db-seed: load seed users and courses into the DB named in .env
-db-seed: check-env
-	@$(LOAD_ENV); \
-	db=$$(printf '%s' "$$SPRING_DATASOURCE_URL" | sed -E 's#.*/([^/?]+).*#\1#'); \
-	echo "Seeding database '$$db'..."; \
-	psql -d "$$db" -f $(SERVER_DIR)/scripts/seed-users.sql; \
-	psql -d "$$db" -f $(SERVER_DIR)/scripts/seed-courses.sql
-
-# --- Client (Python TUI) ---------------------------------------------------
-
-.PHONY: client client-install
-
-## client-install: install the Python client dependencies
-client-install:
-	cd $(CLIENT_DIR) && pip install -r requirements.txt
-
-## client: run the Python admin client
-client:
-	cd $(CLIENT_DIR) && python3 main.py
-
-# --- Docker (optional full stack) ------------------------------------------
-
-.PHONY: docker-up docker-down
-
-## docker-up: start the full stack (db + server) via Docker Compose
-docker-up: check-env
-	docker compose up --build
-
-## docker-down: stop and remove the Docker Compose stack
-docker-down:
-	docker compose down
-
-# --- Help ------------------------------------------------------------------
+# --- Help --------------------------------------------------------------------
 
 .PHONY: help
 
 ## help: list available targets
 help:
-	@echo "Teaching Server Management - make targets:"
+	@echo "Teaching Server Management — make targets:"
 	@echo
 	@grep -E '^## ' $(MAKEFILE_LIST) | sed -E 's/^## /  /' | sort
 	@echo
-	@echo "Most common:  make run"
+	@echo "First run:   make env && make up && make health   then open $(BASE_URL)/login"
+	@echo "Log in as:   admin / password   (also teacher / password, student / password)"
