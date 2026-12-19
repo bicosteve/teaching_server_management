@@ -8,7 +8,6 @@
     </ui:include>
 
     <p:card styleClass="mb-3">
-        <h:form id="createProjectForm">
             <div class="flex align-items-end gap-2 flex-wrap">
                 <div class="flex flex-column gap-1 flex-grow-1">
                     <label for="newProjectName" class="text-sm font-normal text-color-secondary">#{msg['teacher.project.name']}</label>
@@ -26,12 +25,10 @@
  update=":appShell:appContent"
  rendered="#{not teacherProjectBean.readOnly}"/>
             </div>
-        </h:form>
     </p:card>
 
     <p:card styleClass="mb-3">
         <h2 class="text-base font-medium m-0 mb-3">#{msg['teacher.project.heading']}</h2>
-        <h:form id="projectsForm">
             <p:dataTable id="projects" value="#{teacherProjectBean.projects}" var="project"
                          stripedRows="true" styleClass="w-full" tableStyle="width:100%; table-layout:fixed"
                          emptyMessage="#{msg['teacher.course.projectsEmpty']}">
@@ -53,7 +50,6 @@
  rendered="#{not teacherProjectBean.readOnly}"/>
                 </p:column>
             </p:dataTable>
-        </h:form>
     </p:card>
 
     <p:dialog id="teamImportDialog" widgetVar="teamImportDialogWv"
@@ -78,7 +74,6 @@
 
     <p:card styleClass="mb-3">
         <h2 class="text-base font-medium m-0 mb-3">#{msg['teacher.firewall.heading']}</h2>
-        <h:form id="firewallTeamsForm">
             <p:dataTable id="firewallProjects" value="#{teacherProjectBean.projects}" var="project"
                     stripedRows="false" styleClass="w-full" tableStyle="width:100%"
                     emptyMessage="#{msg['teacher.course.projectsEmpty']}">
@@ -111,7 +106,6 @@
                     </p:dataTable>
                 </p:column>
             </p:dataTable>
-        </h:form>
     </p:card>
 
     <p:dialog id="firewallDialog" widgetVar="firewallDialogWv"
