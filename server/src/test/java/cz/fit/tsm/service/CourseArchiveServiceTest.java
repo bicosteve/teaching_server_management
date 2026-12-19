@@ -65,7 +65,8 @@ class CourseArchiveServiceTest {
 		operationCourseRepository = Mockito.mock(ServerOperationCourseRepository.class);
 		guard = Mockito.mock(CourseMutationGuard.class);
 		service = new CourseArchiveService(courseRepository, userRepository, enrollmentRepository,
-				operationRepository, operationCourseRepository, guard);
+				operationRepository, operationCourseRepository, guard,
+				Mockito.mock(PendingOperationGuard.class));
 	}
 
 	private Course ownedCourse() {

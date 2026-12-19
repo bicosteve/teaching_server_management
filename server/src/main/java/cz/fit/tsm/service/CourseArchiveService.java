@@ -59,19 +59,22 @@ public class CourseArchiveService {
 	private final ServerOperationRepository operationRepository;
 	private final ServerOperationCourseRepository operationCourseRepository;
 	private final CourseMutationGuard mutationGuard;
+	private final PendingOperationGuard pendingGuard;
 
 	public CourseArchiveService(CourseRepository courseRepository,
 			UserRepository userRepository,
 			EnrollmentRepository enrollmentRepository,
 			ServerOperationRepository operationRepository,
 			ServerOperationCourseRepository operationCourseRepository,
-			CourseMutationGuard mutationGuard) {
+			CourseMutationGuard mutationGuard,
+			PendingOperationGuard pendingGuard) {
 		this.courseRepository = courseRepository;
 		this.userRepository = userRepository;
 		this.enrollmentRepository = enrollmentRepository;
 		this.operationRepository = operationRepository;
 		this.operationCourseRepository = operationCourseRepository;
 		this.mutationGuard = mutationGuard;
+		this.pendingGuard = pendingGuard;
 	}
 
 	/**
@@ -155,6 +158,8 @@ public class CourseArchiveService {
 
 	/** Enqueue an empty-payload, course-linked PENDING op (logins resolved live). */
 	private void enqueue(ServerOperationType type, UUID courseId, UUID teacherId) {
+		// Item 2: no duplicate PENDING request of the same kind for this course.
+		pendingGuard.assertNoDuplicatePending(type, courseId, teacherId);
 		ServerOperation op = new ServerOperation(type, Map.of(), ServerOperationStatus.PENDING, teacherId);
 		ServerOperation saved = operationRepository.save(op);
 		operationCourseRepository.save(new ServerOperationCourse(saved.getId(), courseId));

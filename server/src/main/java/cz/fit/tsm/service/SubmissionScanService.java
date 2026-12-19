@@ -49,17 +49,20 @@ public class SubmissionScanService {
 	private final ServerOperationCourseRepository operationCourseRepository;
 	private final SubmissionRepository submissionRepository;
 	private final UserRepository userRepository;
+	private final PendingOperationGuard pendingGuard;
 
 	public SubmissionScanService(CourseRepository courseRepository,
 			ServerOperationRepository operationRepository,
 			ServerOperationCourseRepository operationCourseRepository,
 			SubmissionRepository submissionRepository,
-			UserRepository userRepository) {
+			UserRepository userRepository,
+			PendingOperationGuard pendingGuard) {
 		this.courseRepository = courseRepository;
 		this.operationRepository = operationRepository;
 		this.operationCourseRepository = operationCourseRepository;
 		this.submissionRepository = submissionRepository;
 		this.userRepository = userRepository;
+		this.pendingGuard = pendingGuard;
 	}
 
 	/**
@@ -74,6 +77,8 @@ public class SubmissionScanService {
 	public UUID requestScan(UUID courseId, UUID teacherId) {
 		courseRepository.findByIdAndTeacherId(courseId, teacherId)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+		// Item 2: no duplicate PENDING scan request for this course by the same teacher.
+		pendingGuard.assertNoDuplicatePending(ServerOperationType.SCAN_SUBMISSIONS, courseId, teacherId);
 
 		ServerOperation operation = new ServerOperation(
 				ServerOperationType.SCAN_SUBMISSIONS,

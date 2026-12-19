@@ -37,4 +37,17 @@ public interface ServerOperationRepository extends JpaRepository<ServerOperation
 	List<ServerOperation> findByRequestedByAndStatusOrderByCreatedAtDesc(UUID requestedBy, ServerOperationStatus status);
 
 	Optional<ServerOperation> findByIdAndRequestedBy(UUID id, UUID requestedBy);
+
+	/**
+	 * Item 2: does a still-PENDING operation of the given type, linked to the
+	 * given course and requested by the given user, already exist? Used to reject
+	 * a duplicate request of the same kind while an earlier one awaits approval.
+	 * Joins the {@code server_operation_courses} link to the operation by id.
+	 */
+	@Query("select (count(o) > 0) from ServerOperation o, ServerOperationCourse soc "
+			+ "where soc.operationId = o.id and soc.courseId = :courseId "
+			+ "and o.type = :type and o.requestedBy = :requestedBy "
+			+ "and o.status = cz.fit.tsm.model.ServerOperationStatus.PENDING")
+	boolean existsPendingOfTypeForCourseByRequester(@Param("type") ServerOperationType type,
+			@Param("courseId") UUID courseId, @Param("requestedBy") UUID requestedBy);
 }

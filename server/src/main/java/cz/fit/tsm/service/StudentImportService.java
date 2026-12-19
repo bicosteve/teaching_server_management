@@ -68,12 +68,14 @@ public class StudentImportService {
 	private final UserRepository userRepository;
 	private final EnrollmentRepository enrollmentRepository;
 	private final CourseMutationGuard mutationGuard;
+	private final PendingOperationGuard pendingGuard;
 
 	public StudentImportService(StudentRowImporter rowImporter, CourseRepository courseRepository,
 			StudentCsvParser parser, ServerOperationRepository operationRepository,
 			ServerOperationCourseRepository operationCourseRepository,
 			StudentImportDiffService diffService, UserRepository userRepository,
-			EnrollmentRepository enrollmentRepository, CourseMutationGuard mutationGuard) {
+			EnrollmentRepository enrollmentRepository, CourseMutationGuard mutationGuard,
+			PendingOperationGuard pendingGuard) {
 		this.rowImporter = rowImporter;
 		this.courseRepository = courseRepository;
 		this.parser = parser;
@@ -83,6 +85,7 @@ public class StudentImportService {
 		this.userRepository = userRepository;
 		this.enrollmentRepository = enrollmentRepository;
 		this.mutationGuard = mutationGuard;
+		this.pendingGuard = pendingGuard;
 	}
 
 	/**
@@ -104,6 +107,8 @@ public class StudentImportService {
 			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
 		// F12 read-only guard: reject (re-)import on an archived / mid-archive course.
 		mutationGuard.assertCourseMutable(course);
+		// Item 2: no duplicate PENDING import for this course by the same teacher.
+		pendingGuard.assertNoDuplicatePending(ServerOperationType.IMPORT_STUDENTS, courseId, teacherId);
 
 		ParsedStudentCsv parsed = parser.parse(csv);
 

@@ -83,7 +83,8 @@ class StudentImportServiceTest {
 				userRepository, enrollmentRepository, passwordEncoder, tokenService);
 		service = new StudentImportService(rowImporter, courseRepository, new StudentCsvParser(),
 				operationRepository, operationCourseRepository, diffService, userRepositoryForImport,
-				enrollmentRepository, Mockito.mock(CourseMutationGuard.class));
+				enrollmentRepository, Mockito.mock(CourseMutationGuard.class),
+				Mockito.mock(PendingOperationGuard.class));
 	}
 
 	private static InputStream csv(String content) {
