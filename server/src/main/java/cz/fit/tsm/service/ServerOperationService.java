@@ -344,6 +344,16 @@ public class ServerOperationService {
 				if (course != null) {
 					course.unarchive();
 					courseRepository.save(course);
+					// F17: reverse the archive's enrollment flip — COMPLETED-by-archive
+					// rows return to ACTIVE. WITHDRAWN rows (deliberate removals) are
+					// NOT touched: unarchiving does not re-enroll a student who was
+					// explicitly deregistered.
+					java.time.Instant reactivatedAt = java.time.Instant.now();
+					for (Enrollment enrollment : enrollmentRepository
+							.findByCourseIdAndStatus(course.getId(), EnrollmentStatus.COMPLETED)) {
+						enrollment.reactivate(reactivatedAt);
+						enrollmentRepository.save(enrollment);
+					}
 				}
 			}
 			else {

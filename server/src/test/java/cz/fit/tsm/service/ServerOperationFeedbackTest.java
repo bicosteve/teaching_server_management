@@ -555,6 +555,44 @@ class ServerOperationFeedbackTest {
 		verify(courseRepository).save(course);
 	}
 
+	/**
+	 * F17: UNARCHIVE_COURSE success reactivates the enrollments that archiving
+	 * COMPLETED, and leaves WITHDRAWN enrollments (deliberate removals) untouched.
+	 */
+	@Test
+	void unarchiveCourse_success_reactivatesCompletedLeavesWithdrawn() {
+		ServerOperation op = approvedOp(ServerOperationType.UNARCHIVE_COURSE);
+		Course course = new Course(UUID.randomUUID(), "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		setIdViaReflection(course, COURSE_ID);
+		course.archive(java.time.Instant.now());
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+
+		// Two COMPLETED-by-archive enrollments; the unarchive must reactivate them.
+		Enrollment c1 = new Enrollment(COURSE_ID, UUID.randomUUID());
+		c1.complete(java.time.Instant.now());
+		Enrollment c2 = new Enrollment(COURSE_ID, UUID.randomUUID());
+		c2.complete(java.time.Instant.now());
+		when(enrollmentRepository.findByCourseIdAndStatus(COURSE_ID, EnrollmentStatus.COMPLETED))
+				.thenReturn(List.of(c1, c2));
+
+		service.reportExecutionFeedback(OP_ID, true, "2 account(s) unlocked", List.of("xnovak01", "xsvo02"));
+
+		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+		assertEquals(false, course.isArchived());
+		assertEquals(EnrollmentStatus.ACTIVE, c1.getStatus());
+		assertEquals(EnrollmentStatus.ACTIVE, c2.getStatus());
+		verify(enrollmentRepository).save(c1);
+		verify(enrollmentRepository).save(c2);
+		// Only COMPLETED rows are queried — WITHDRAWN are left untouched (never fetched).
+		verify(enrollmentRepository, never())
+				.findByCourseIdAndStatus(COURSE_ID, EnrollmentStatus.WITHDRAWN);
+	}
+
 	/** Approving an ARCHIVE_COURSE op must NOT touch the linked course's status. */
 	@Test
 	void archiveCourse_approve_leavesCourseStatusUnchanged() {
