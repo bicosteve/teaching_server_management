@@ -83,6 +83,18 @@ public class Course {
 		return status == CourseStatus.SYNCED;
 	}
 
+	public void archive(Instant when) {
+		this.archivedAt = when;
+	}
+
+	public void unarchive() {
+		this.archivedAt = null;
+	}
+
+	public boolean isArchived() {
+		return archivedAt != null;
+	}
+
 	public void updateDetails(String name, String description, String academicYear) {
 		this.name = name;
 		this.description = description;

@@ -167,7 +167,9 @@ public class ServerOperationService {
 	 */
 	private static boolean ownsCourseStatus(ServerOperationType type) {
 		return type != ServerOperationType.PROVISION_FOLDERS
-				&& type != ServerOperationType.SCAN_SUBMISSIONS;
+				&& type != ServerOperationType.SCAN_SUBMISSIONS
+				&& type != ServerOperationType.ARCHIVE_COURSE
+				&& type != ServerOperationType.UNARCHIVE_COURSE;
 	}
 
 	@Transactional
