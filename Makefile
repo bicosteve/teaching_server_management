@@ -171,7 +171,7 @@ db-seed: check-docker check-env
 
 # --- Clients -----------------------------------------------------------------
 
-.PHONY: venv client cron-help cron-run
+.PHONY: venv client dev sim cron-help cron-run
 
 ## venv: create the client virtualenv and install dependencies
 venv:
@@ -184,6 +184,21 @@ client:
 	cd $(CLIENT_DIR) && \
 	  { [ -d .venv ] && . .venv/bin/activate || true; } && \
 	  python3 main.py --base-url $(BASE_URL)
+
+## dev: ONE command — bring up the stack and auto-drain the approval queue
+# Starts Postgres + server, waits for health, then runs the SIMULATED agent in
+# the foreground: it completes APPROVED operations (teams, students, courses,
+# folders, firewall) so the UI shows them as provisioned WITHOUT any real OS
+# changes. Ctrl-C stops just the agent; the stack keeps running (make down).
+# Destructive ops are skipped unless: make sim SIM_ARGS=--all
+dev: up health sim
+
+## sim: run the simulated draining agent only (needs the stack up)
+# Pass flags via SIM_ARGS, e.g.: make sim SIM_ARGS="--all --interval 2"
+sim:
+	cd $(CLIENT_DIR) && \
+	 { [ -d .venv ] && . .venv/bin/activate || true; } && \
+	 python3 sim_agent.py --base-url $(BASE_URL) $(SIM_ARGS)
 
 ## cron-help: show the F18 SSH-recovery agent usage (no root, no changes)
 cron-help:
