@@ -10,8 +10,10 @@ import java.util.UUID;
  * team_members} pair created by the approval pipeline.
  *
  * <p>{@code teamName} is the team label (the owner's username for a
- * student-registered team); {@code ownerId} is the student who requested the
- * team, if known (null for a provisioned team with no surviving request link).
+ * student-registered team); {@code ownerId} is the student who owns the team —
+ * for a PENDING team the op's {@code requestedBy}, and for a PROVISIONED team
+ * recovered from the team name (which equals the owner's username). It is null
+ * only when the owning user can no longer be resolved.
  */
 public record StudentTeamView(UUID projectId, String teamName, UUID ownerId,
 		List<MemberView> members, Status status) {

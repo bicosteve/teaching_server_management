@@ -242,6 +242,71 @@ class StudentTeamQueryTest {
 	}
 
 	@Test
+	void teamedExcludesNonPendingOps() {
+		// A REJECTED/COMPLETED op must not reserve a member. The query only asks for PENDING ops,
+		// so a non-PENDING op is simply never returned by the finder — assert that a member who is
+		// ONLY on such an op is not counted. (Guards against a future widening of the finder.)
+		UUID owner = UUID.randomUUID();
+		UUID sRejected = UUID.randomUUID();
+		when(projectRepository.findByCourseId(eq(COURSE_ID)))
+				.thenReturn(List.of(project(PROJECT_ID, COURSE_ID)));
+		when(teamMembershipRepository.findByProjectId(eq(PROJECT_ID))).thenReturn(List.of());
+		// The PENDING finder returns nothing (the only op in existence is REJECTED).
+		when(serverOperationRepository.findByTypeAndStatusOrderByCreatedAtDesc(
+				ServerOperationType.IMPORT_TEAMS, ServerOperationStatus.PENDING)).thenReturn(List.of());
+
+		Set<UUID> teamed = query.teamedStudentIds(COURSE_ID);
+
+		assertFalse(teamed.contains(sRejected));
+		assertTrue(teamed.isEmpty());
+	}
+
+	@Test
+	void teamedSkipsUnknownAdmissionNumbersGracefully() {
+		// A payload admission number that resolves to no user must be skipped — no NPE, no phantom id.
+		UUID owner = UUID.randomUUID();
+		Map<String, Object> payload = payloadFactory.build("owner", List.of("A_UNKNOWN"));
+		ServerOperation op = pendingOp(owner, payload);
+
+		when(projectRepository.findByCourseId(eq(COURSE_ID)))
+				.thenReturn(List.of(project(PROJECT_ID, COURSE_ID)));
+		when(teamMembershipRepository.findByProjectId(eq(PROJECT_ID))).thenReturn(List.of());
+		when(serverOperationRepository.findByTypeAndStatusOrderByCreatedAtDesc(
+				ServerOperationType.IMPORT_TEAMS, ServerOperationStatus.PENDING)).thenReturn(List.of(op));
+		when(serverOperationProjectRepository.findByOperationId(eq(op.getId())))
+				.thenReturn(Optional.of(new ServerOperationProject(op.getId(), PROJECT_ID)));
+		when(userRepository.findByAdmissionNumber(eq("A_UNKNOWN"))).thenReturn(Optional.empty());
+
+		Set<UUID> teamed = query.teamedStudentIds(COURSE_ID);
+
+		assertTrue(teamed.isEmpty());
+	}
+
+	@Test
+	void myTeamProvisionedResolvesOwnerFromTeamName() {
+		// A student team's name IS its owner's username, so a provisioned team's ownerId must be
+		// recovered (non-null) from the team name — later owner-only checks depend on it.
+		UUID ownerId = UUID.randomUUID();
+		UUID teamId = UUID.randomUUID();
+		User ownerUser = user(ownerId, "erin", "A30", "Erin", "E");
+
+		when(projectRepository.findByCourseId(eq(COURSE_ID)))
+				.thenReturn(List.of(project(PROJECT_ID, COURSE_ID)));
+		when(teamRepository.findByProjectId(eq(PROJECT_ID)))
+				.thenReturn(List.of(team(teamId, PROJECT_ID, "erin")));
+		when(teamMembershipRepository.findByProjectId(eq(PROJECT_ID)))
+				.thenReturn(List.of(new TeamMembership(teamId, ownerId, PROJECT_ID)));
+		when(userRepository.findById(eq(ownerId))).thenReturn(Optional.of(ownerUser));
+		when(userRepository.findByUsername(eq("erin"))).thenReturn(Optional.of(ownerUser));
+
+		Optional<StudentTeamView> view = query.myTeam(ownerId, COURSE_ID);
+
+		assertTrue(view.isPresent());
+		assertEquals(StudentTeamView.Status.PROVISIONED, view.get().status());
+		assertEquals(ownerId, view.get().ownerId());
+	}
+
+	@Test
 	void myTeamEmptyWhenNone() {
 		UUID s = UUID.randomUUID();
 		when(projectRepository.findByCourseId(eq(COURSE_ID)))

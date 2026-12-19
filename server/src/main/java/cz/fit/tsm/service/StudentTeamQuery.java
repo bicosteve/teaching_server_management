@@ -150,7 +150,11 @@ public class StudentTeamQuery {
 					.map(m -> memberView(m.getStudentId()))
 					.collect(Collectors.toList());
 			String teamName = team != null ? team.getName() : null;
-			return Optional.of(new StudentTeamView(projectId, teamName, null, members,
+			// A student team's name IS its owner's username (set when the IMPORT_TEAMS op was
+			// built), so the owner survives provisioning and can be recovered here. This keeps
+			// ownerId non-null for provisioned teams, which later owner-only checks rely on.
+			UUID ownerId = ownerIdForTeamName(teamName);
+			return Optional.of(new StudentTeamView(projectId, teamName, ownerId, members,
 					StudentTeamView.Status.PROVISIONED));
 		}
 		return Optional.empty();
@@ -168,6 +172,16 @@ public class StudentTeamQuery {
 		}
 		return new StudentTeamView(projectId, teamName, op.getRequestedBy(), members,
 				StudentTeamView.Status.PENDING);
+	}
+
+	/** The owner's id for a student team, resolved from the team name (= owner's username). */
+	private UUID ownerIdForTeamName(String teamName) {
+		if (teamName == null) {
+			return null;
+		}
+		return userRepository.findByUsername(teamName)
+				.map(User::getId)
+				.orElse(null);
 	}
 
 	private StudentTeamView.MemberView memberView(UUID studentId) {
