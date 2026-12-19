@@ -3,6 +3,10 @@ from __future__ import annotations
 from typing import Any
 
 from operations.base import OperationHandler
+from operations.handlers.archive import (
+    ArchiveCourseHandler,
+    UnarchiveCourseHandler,
+)
 from operations.handlers.courses import (
 	CreateCourseHandler,
 	DeleteCourseHandler,
@@ -36,6 +40,8 @@ class OperationDispatcher:
 			"PROVISION_FOLDERS": ProvisionFoldersHandler(),
 			"SCAN_SUBMISSIONS": SubmissionScanHandler(),
 			"WRITE_FIREWALL_RULES": FirewallRulesHandler(),
+			"ARCHIVE_COURSE": ArchiveCourseHandler(),
+			"UNARCHIVE_COURSE": UnarchiveCourseHandler(),
 		}
 
 	def execute(self, operation: dict[str, Any], *, sudo_password: str) -> dict:
