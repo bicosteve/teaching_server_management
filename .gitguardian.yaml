@@ -1,0 +1,18 @@
+# GitGuardian configuration.
+# https://docs.gitguardian.com/ggshield-docs/reference/config
+version: 2
+
+secret:
+  # Dummy values used ONLY in tests / example configs — never live secrets.
+  ignored_matches:
+    # Fixed HS256 JWT secret used in @TestPropertySource slice tests so the
+    # Spring context can build a JwtService offline. It is an intentionally
+    # fake constant (note the literal "test-secret-" prefix) and is already
+    # present on `main` across several test files — not a real credential.
+    - name: test-only JWT secret constant (slice tests)
+      match: test-secret-at-least-32-characters-long-xx
+
+  # Paths GitGuardian should not scan for secrets.
+  ignored_paths:
+    # Placeholder-only template; all values are angle-bracket placeholders.
+    - ".env.example"
