@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationCourse;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.repository.CourseRepository;
@@ -90,6 +91,14 @@ public class StudentDeletionView {
 				continue;
 			}
 			if (!enrollmentRepository.existsByCourseIdAndStudentId(courseId, u.getId())) {
+				continue;
+			}
+			// F17: skip if the student is still ACTIVE in ANOTHER course — their OS
+			// account is still needed there, so deregistering them HERE must not
+			// delete it. (The server still flips THIS enrollment to WITHDRAWN at
+			// completion; only the userdel is suppressed.)
+			if (enrollmentRepository.existsByStudentIdAndStatusAndCourseIdNot(
+					u.getId(), EnrollmentStatus.ACTIVE, courseId)) {
 				continue;
 			}
 			// Only the login — no admission_number, email, or name (PII invariant).

@@ -17,6 +17,7 @@ import org.mockito.Mockito;
 
 import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.Enrollment;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationCourse;
 import cz.fit.tsm.model.ServerOperationStatus;
@@ -127,6 +128,47 @@ class StudentDeletionViewTest {
 		assertNotNull(logins);
 		assertEquals(List.of(), logins);
 		assertEquals(Set.of("logins"), block.keySet());
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void build_dropsLoginStillActiveInAnotherCourse() {
+		// dave is MARKED_FOR_REMOVAL + enrolled here (would normally be deleted),
+		// but is still ACTIVE in ANOTHER course -> his OS account is still needed,
+		// so he must NOT appear in the delete payload. eve is ACTIVE nowhere else
+		// -> she stays.
+		UUID daveId = UUID.randomUUID();
+		UUID eveId = UUID.randomUUID();
+		User dave = new User("D", "D", "dave@x.com", "x", UserRole.STUDENT, "dave", UserStatus.MARKED_FOR_REMOVAL);
+		setId(dave, daveId);
+		User eve = new User("E", "E", "eve@x.com", "x", UserRole.STUDENT, "eve", UserStatus.MARKED_FOR_REMOVAL);
+		setId(eve, eveId);
+
+		when(userRepository.findByUsername("dave")).thenReturn(Optional.of(dave));
+		when(userRepository.findByUsername("eve")).thenReturn(Optional.of(eve));
+		when(enrollmentRepository.existsByCourseIdAndStudentId(COURSE_ID, daveId)).thenReturn(true);
+		when(enrollmentRepository.existsByCourseIdAndStudentId(COURSE_ID, eveId)).thenReturn(true);
+		// dave is ACTIVE in another course; eve is not.
+		when(enrollmentRepository.existsByStudentIdAndStatusAndCourseIdNot(daveId, EnrollmentStatus.ACTIVE, COURSE_ID))
+				.thenReturn(true);
+		when(enrollmentRepository.existsByStudentIdAndStatusAndCourseIdNot(eveId, EnrollmentStatus.ACTIVE, COURSE_ID))
+				.thenReturn(false);
+
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.DELETE_STUDENTS,
+				Map.of("logins", List.of("dave", "eve")),
+				ServerOperationStatus.PENDING, UUID.randomUUID());
+		setId(op, OP_ID);
+		Course course = new Course(UUID.randomUUID(), "OS", null, "2026", null);
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+		when(operationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+
+		Map<String, Object> block = view.build(op);
+
+		List<String> logins = (List<String>) block.get("logins");
+		// dave dropped (ACTIVE elsewhere), eve kept.
+		assertEquals(List.of("eve"), logins);
 	}
 
 	private static void setId(Object target, UUID id) {
