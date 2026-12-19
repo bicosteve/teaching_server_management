@@ -89,7 +89,8 @@ class StudentDeletionFeedbackTest {
 			enrollmentRepository,
 			null,
 			null,
-			Mockito.mock(AuditService.class));
+			Mockito.mock(AuditService.class),
+				Mockito.mock(StudentEmailService.class));
 	}
 
 	private static void setIdViaReflection(Object target, UUID id) {
