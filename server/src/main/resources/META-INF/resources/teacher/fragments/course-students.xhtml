@@ -39,20 +39,18 @@
     <p:card rendered="#{teacherStudentBean.hasPreview}" styleClass="mt-3">
         <div class="flex align-items-center justify-content-between gap-2 flex-wrap mb-3">
           <h2 class="text-base font-medium m-0">#{msg['f1.import.previewHeading']}</h2>
-          <h:form id="studentRegisterForm">
-            <div class="flex gap-2">
-              <p:commandButton value="#{msg['f1.import.register']}" icon="pi pi-check"
-                               styleClass="ui-button-sm"
-                               action="#{teacherStudentBean.register}"
-                               update=":appShell:appContent"
-                               rendered="#{not teacherStudentBean.readOnly}"/>
-              <p:commandButton value="#{msg['f1.import.cancel']}" icon="pi pi-times"
-                               styleClass="ui-button-sm ui-button-outlined"
-                               action="#{teacherStudentBean.cancelPreview}"
-                               update=":appShell:appContent"
-                               rendered="#{not teacherStudentBean.readOnly}"/>
-            </div>
-          </h:form>
+          <div class="flex gap-2">
+            <p:commandButton value="#{msg['f1.import.register']}" icon="pi pi-check"
+                             styleClass="ui-button-sm"
+                             action="#{teacherStudentBean.register}"
+                             update=":appShell:appContent"
+                             rendered="#{not teacherStudentBean.readOnly}"/>
+            <p:commandButton value="#{msg['f1.import.cancel']}" icon="pi pi-times"
+                             styleClass="ui-button-sm ui-button-outlined"
+                             action="#{teacherStudentBean.cancelPreview}"
+                             update=":appShell:appContent"
+                             rendered="#{not teacherStudentBean.readOnly}"/>
+          </div>
         </div>
         <div style="overflow-x:auto">
             <p:dataTable value="#{teacherStudentBean.preview}" var="prow"
