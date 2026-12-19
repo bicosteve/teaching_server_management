@@ -33,7 +33,6 @@ import cz.fit.tsm.service.StudentCsvPreviewService;
 import cz.fit.tsm.service.StudentImportService;
 import cz.fit.tsm.service.csv.CsvFormatException;
 import jakarta.inject.Named;
-import org.springframework.security.access.prepost.PreAuthorize;
 
 /**
  * Backs the teacher's "Manage Students" view: accepts a CSV upload, which
