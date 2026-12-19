@@ -223,6 +223,14 @@ public class StudentImportService {
 			.orElse(List.of());
 	}
 
+	/**
+	 * The id of the teacher's latest COMPLETED student-import operation for this course,
+	 * or empty if none. Used by the F6 send-status window to key its per-recipient log.
+	 */
+	public Optional<UUID> latestCompletedImportOperationId(UUID courseId, UUID teacherId) {
+		return latestCompletedImport(courseId, teacherId).map(ServerOperation::getId);
+	}
+
 	private Optional<ServerOperation> latestCompletedImport(UUID courseId, UUID teacherId) {
 		return operationCourseRepository.findAllByCourseId(courseId).stream()
 			.map(ServerOperationCourse::getOperationId)

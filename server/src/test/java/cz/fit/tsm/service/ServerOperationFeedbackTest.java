@@ -97,7 +97,8 @@ class ServerOperationFeedbackTest {
 			enrollmentRepository,
 			null,
 			null,
-			Mockito.mock(AuditService.class));
+			Mockito.mock(AuditService.class),
+				Mockito.mock(StudentEmailService.class));
 	}
 
 	private ServerOperation approvedCreateCourseOp() {

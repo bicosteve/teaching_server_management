@@ -57,6 +57,7 @@ public class ServerOperationService {
 	private final ServerOperationTeamRepository serverOperationTeamRepository;
 	private final FirewallRulesRepository firewallRulesRepository;
 	private final AuditService auditService;
+	private final StudentEmailService studentEmailService;
 
 	public ServerOperationService(ServerOperationRepository serverOperationRepository,
 			ServerOperationCourseRepository serverOperationCourseRepository,
@@ -72,7 +73,8 @@ public class ServerOperationService {
 			EnrollmentRepository enrollmentRepository,
 			ServerOperationTeamRepository serverOperationTeamRepository,
 			FirewallRulesRepository firewallRulesRepository,
-			AuditService auditService) {
+			AuditService auditService,
+			StudentEmailService studentEmailService) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
 		this.serverOperationProjectRepository = serverOperationProjectRepository;
@@ -88,6 +90,7 @@ public class ServerOperationService {
 		this.serverOperationTeamRepository = serverOperationTeamRepository;
 		this.firewallRulesRepository = firewallRulesRepository;
 		this.auditService = auditService;
+		this.studentEmailService = studentEmailService;
 	}
 
 	@Transactional(readOnly = true)
@@ -185,6 +188,10 @@ public class ServerOperationService {
 			List<String> effectiveLogins = provisionedLogins != null ? provisionedLogins : List.of();
 			var importResult = studentImportService.executeApproved(courseId, operation, effectiveLogins);
 					operation.markCompleted(IssuedCredentialCodec.encode(importResult.credentials()));
+					// F6: best-effort email each new student their set-password link. Runs after
+					// markCompleted and is itself fully best-effort (every recipient wrapped in its
+					// own try/catch inside the service), so no mail failure can roll back the import.
+					studentEmailService.sendCredentialEmails(operation.getId(), importResult.credentials());
 				}
 				// On a mid-loop failure we mark the op FAILED but do NOT roll back:
 				// students already created/updated earlier in the loop had their OS

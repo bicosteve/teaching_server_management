@@ -199,7 +199,8 @@ class StudentImportApprovalTest {
 		ServerOperationService svc = new ServerOperationService(
 				opRepo, opCourseRepo, opProjectRepo, courseRepo, userRepo, importService, teamImportService,
 				teamProvisioningView, studentDeletionView, folderProvisioningView, submissionScanView, enrollmentRepo,
-				null, null, org.mockito.Mockito.mock(AuditService.class));
+				null, null, org.mockito.Mockito.mock(AuditService.class),
+				org.mockito.Mockito.mock(StudentEmailService.class));
 
 		svc.approve(opId, adminId);
 

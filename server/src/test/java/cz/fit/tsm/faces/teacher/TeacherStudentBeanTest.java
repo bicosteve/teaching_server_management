@@ -44,7 +44,8 @@ class TeacherStudentBeanTest {
 				Mockito.mock(HomeBean.class),
 				Mockito.mock(TeacherCourseBean.class),
 				Mockito.mock(StudentAccountDeletionService.class),
-				Mockito.mock(cz.fit.tsm.service.StudentCsvPreviewService.class));
+				Mockito.mock(cz.fit.tsm.service.StudentCsvPreviewService.class),
+				Mockito.mock(cz.fit.tsm.repository.EmailSendLogRepository.class));
 	}
 
 	@Test
@@ -110,7 +111,8 @@ class TeacherStudentBeanTest {
 				homeBean,
 				courseBean,
 				deletionService,
-				Mockito.mock(cz.fit.tsm.service.StudentCsvPreviewService.class));
+				Mockito.mock(cz.fit.tsm.service.StudentCsvPreviewService.class),
+				Mockito.mock(cz.fit.tsm.repository.EmailSendLogRepository.class));
 
 		// Mock FacesContext to satisfy Messages.get()/info() calls
 		FacesContext mockCtx = Mockito.mock(FacesContext.class);

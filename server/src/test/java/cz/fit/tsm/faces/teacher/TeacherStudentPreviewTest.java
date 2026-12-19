@@ -49,7 +49,8 @@ class TeacherStudentPreviewTest {
 				mock(cz.fit.tsm.faces.common.HomeBean.class),
 				mock(TeacherCourseBean.class),
 				mock(StudentAccountDeletionService.class),
-				previewService);
+				previewService,
+				mock(cz.fit.tsm.repository.EmailSendLogRepository.class));
 	}
 
 	private static FileUploadEvent uploadEventWithBytes() {

@@ -13,6 +13,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import cz.fit.tsm.dto.IssuedCredential;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -58,6 +60,7 @@ class AuditLoggingTest {
 	private SubmissionScanView submissionScanView;
 	private EnrollmentRepository enrollmentRepository;
 	private AuditService auditService;
+	private StudentEmailService studentEmailService;
 	private ServerOperationService service;
 
 	@BeforeEach
@@ -75,6 +78,7 @@ class AuditLoggingTest {
 		submissionScanView = Mockito.mock(SubmissionScanView.class);
 		enrollmentRepository = Mockito.mock(EnrollmentRepository.class);
 		auditService = Mockito.mock(AuditService.class);
+		studentEmailService = Mockito.mock(StudentEmailService.class);
 		service = new ServerOperationService(
 				serverOperationRepository,
 				serverOperationCourseRepository,
@@ -90,7 +94,8 @@ class AuditLoggingTest {
 				enrollmentRepository,
 				null,
 				null,
-				auditService);
+				auditService,
+				studentEmailService);
 		when(serverOperationRepository.save(any(ServerOperation.class)))
 				.thenAnswer(inv -> inv.getArgument(0));
 	}
@@ -173,6 +178,56 @@ class AuditLoggingTest {
 		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a"));
 
 		verify(auditService, never()).record(any(), startsWith("CONFIRMED"));
+	}
+
+	@Test
+	void feedback_importCompleted_emailsSetPasswordLinks() {
+		// F6: on a COMPLETED student import, each issued credential is emailed its link.
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+				new ParsedStudentRow(1, "A", "B", "A001", "a@x.com", "a", "2024")), List.of());
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.IMPORT_STUDENTS, StudentImportPayload.encode(parsed),
+				ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		Course course = new Course(UUID.randomUUID(), "C", "D", "2024", CourseStatus.APPROVED);
+		setIdViaReflection(course, COURSE_ID);
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+
+		List<IssuedCredential> creds = List.of(new IssuedCredential("a", "https://set/a"));
+		when(studentImportService.executeApproved(any(), any(), any()))
+				.thenReturn(new StudentImportService.ImportExecutionResult(null, creds));
+
+		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a"));
+
+		verify(studentEmailService).sendCredentialEmails(OP_ID, creds);
+	}
+
+	@Test
+	void feedback_importFailed_emailsNobody() {
+		// F6: if the executor throws (op markFailed), no emails go out.
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+				new ParsedStudentRow(1, "A", "B", "A001", "a@x.com", "a", "2024")), List.of());
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.IMPORT_STUDENTS, StudentImportPayload.encode(parsed),
+				ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+
+		Course course = new Course(UUID.randomUUID(), "C", "D", "2024", CourseStatus.APPROVED);
+		setIdViaReflection(course, COURSE_ID);
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+		when(studentImportService.executeApproved(any(), any(), any()))
+				.thenThrow(new RuntimeException("boom"));
+
+		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a"));
+
+		verify(studentEmailService, never()).sendCredentialEmails(any(), any());
 	}
 
 	@Test
