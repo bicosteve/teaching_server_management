@@ -14,6 +14,4 @@ public interface ServerOperationProjectRepository extends JpaRepository<ServerOp
     Optional<ServerOperationProject> findByOperationId(UUID operationId);
 
 	List<ServerOperationProject> findAllByOperationIdIn(Collection<UUID> operationIds);
-
-	List<ServerOperationProject> findAllByProjectIdIn(Collection<UUID> projectIds);
 }
