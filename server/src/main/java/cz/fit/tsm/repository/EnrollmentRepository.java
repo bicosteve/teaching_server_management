@@ -17,6 +17,13 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, UUID> {
 
 	List<Enrollment> findByCourseId(UUID courseId);
 
+	/**
+	 * Every enrollment for a student, across all their courses and in ANY status
+	 * (ACTIVE / WITHDRAWN / COMPLETED). Backs the student's own registration-status
+	 * view, which shows withdrawn courses too so a dropped student can see it.
+	 */
+	List<Enrollment> findByStudentId(UUID studentId);
+
 	Optional<Enrollment> findByCourseIdAndStudentId(UUID courseId, UUID studentId);
 
 	List<Enrollment> findByCourseIdAndStatus(UUID courseId, EnrollmentStatus status);
