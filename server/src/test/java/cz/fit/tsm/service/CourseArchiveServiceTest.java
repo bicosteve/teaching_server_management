@@ -231,6 +231,25 @@ class CourseArchiveServiceTest {
 		assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
 	}
 
+	@Test
+	void requestUnarchive_inFlightArchiveOp_throws409_andEnqueuesNothing() {
+		// §3.5b: an unarchive overlapping an in-flight archive/unarchive op is rejected.
+		// requestUnarchive guards on the in-flight check (NOT isArchived), so this is the
+		// only concurrency rejection on the unarchive path. A completed op would not throw.
+		Course course = ownedCourse();
+		when(courseRepository.findByIdAndTeacherId(COURSE_ID, TEACHER_ID)).thenReturn(Optional.of(course));
+		Mockito.doThrow(new ResponseStatusException(HttpStatus.CONFLICT,
+				"An archive/unarchive operation is in progress for this course"))
+				.when(guard).assertNoInFlightArchiveOp(course);
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+				() -> service.requestUnarchive(COURSE_ID, TEACHER_ID));
+
+		assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+		verify(operationRepository, never()).save(any());
+		verify(courseRepository, never()).save(any());
+	}
+
 	private static void setId(Object target, UUID id) {
 		try {
 			java.lang.reflect.Field f = target.getClass().getDeclaredField("id");

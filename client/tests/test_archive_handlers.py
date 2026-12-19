@@ -52,6 +52,7 @@ def test_archive_locks_each_present_login(
 
     assert result["action"] == "ARCHIVE_COURSE"
     assert result["operation"] == "ARCHIVE_COURSE"
+    assert result["success"] is True
     assert result["provisioned_logins"] == ["student_a", "student_b"]
     assert result["failed"] == []
     assert "locked 2/2" in result["message"]
@@ -73,6 +74,7 @@ def test_archive_missing_user_skipped(
     ):
         result = archive_handler.execute(single_login, sudo_password="password123")
 
+    assert result["success"] is True
     assert result["provisioned_logins"] == ["student_a"]
     assert result["failed"] == []
     mock_run_sudo.assert_not_called()
@@ -97,6 +99,7 @@ def test_archive_partial_failure_one_login(
     ):
         result = archive_handler.execute(two_logins, sudo_password="password123")
 
+    assert result["success"] is False  # partial lock failure => op reported FAILED (archived_at left as-is)
     assert result["provisioned_logins"] == ["student_a"]
     assert len(result["failed"]) == 1
     assert result["failed"][0]["login"] == "student_b"
@@ -135,6 +138,7 @@ def test_unarchive_unlocks_each_present_login(
 
     assert result["action"] == "UNARCHIVE_COURSE"
     assert result["operation"] == "UNARCHIVE_COURSE"
+    assert result["success"] is True
     assert result["provisioned_logins"] == ["student_a", "student_b"]
     assert result["failed"] == []
     assert "unlocked 2/2" in result["message"]

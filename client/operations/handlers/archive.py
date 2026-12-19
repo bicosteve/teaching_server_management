@@ -96,6 +96,11 @@ class _UsermodLockHandler(OperationHandler):
         return {
             "action": self.operation,
             "operation": self.operation,
+            # A partial lock/unlock failure must be reported as a FAILED op so
+            # the server leaves archived_at exactly as it was (recoverable,
+            # re-runnable) — NOT a silent success that archives a course whose
+            # accounts are still unlocked. Mirrors ProvisionFoldersHandler.
+            "success": not failed,
             "provisioned_logins": done,
             "failed": failed,
             "message": f"{self.operation} {self.verb} {ok}/{total} accounts",

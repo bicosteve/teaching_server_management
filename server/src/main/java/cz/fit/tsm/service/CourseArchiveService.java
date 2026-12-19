@@ -119,6 +119,13 @@ public class CourseArchiveService {
 		Course course = courseRepository.findByIdAndTeacherId(courseId, teacherId)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
 
+		// §3.5b: reject an unarchive that overlaps an in-flight archive/unarchive
+		// op (a completed op does NOT block — straggler-retry stays allowed). We
+		// deliberately do NOT assert !isArchived() here: unarchive acts on an
+		// archived course, and a straggler retry is valid even when archived_at
+		// is already null.
+		mutationGuard.assertNoInFlightArchiveOp(course);
+
 		List<String> activeLogins = activeEnrolledLogins(courseId);
 		if (activeLogins.isEmpty()) {
 			course.unarchive();

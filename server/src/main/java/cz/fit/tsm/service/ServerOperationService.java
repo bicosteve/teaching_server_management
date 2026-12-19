@@ -519,15 +519,29 @@ public class ServerOperationService {
 	}
 
 	/**
-	 * Op types that mutate the linked course's student/account/firewall state, so
-	 * must be refused when the course is archived (read-only). The ARCHIVE_COURSE /
-	 * UNARCHIVE_COURSE ops are deliberately NOT here — they are the archive itself.
+	 * Op types whose feedback mutates the linked <em>course's</em> state and so
+	 * must be skipped (feedback-time read-only guard, §6.9 layer 2) when the
+	 * linked course is archived. These are exactly the types that link a
+	 * {@code ServerOperationCourse} — {@link #linkedCourseArchived} resolves the
+	 * course through that link.
+	 *
+	 * <p>The ARCHIVE_COURSE / UNARCHIVE_COURSE ops are deliberately NOT here —
+	 * they are the archive itself.
+	 *
+	 * <p>WRITE_FIREWALL_RULES is also NOT here: a firewall op links a
+	 * <em>team</em> ({@code ServerOperationTeam}), not a course, so
+	 * {@code linkedCourseArchived} could never resolve its course and this guard
+	 * would silently no-op for it — a false sense of coverage. Firewall writes on
+	 * an archived course are instead refused at request time by
+	 * {@link CourseMutationGuard} (layer 1, in {@code FirewallRuleService}). The
+	 * only residual window — an already-APPROVED firewall op whose course is
+	 * archived before its feedback arrives — merely flips the team's
+	 * {@code last_write_status}; no student/account data is mutated.
 	 */
 	private static boolean mutatesCourseState(ServerOperationType type) {
 		return type == ServerOperationType.IMPORT_STUDENTS
 				|| type == ServerOperationType.DELETE_STUDENTS
-				|| type == ServerOperationType.PROVISION_FOLDERS
-				|| type == ServerOperationType.WRITE_FIREWALL_RULES;
+				|| type == ServerOperationType.PROVISION_FOLDERS;
 	}
 
 	private boolean hasOtherPendingOps(UUID courseId, UUID excludedOperationId) {

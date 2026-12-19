@@ -102,6 +102,39 @@ class CourseMutationGuardTest {
 		assertDoesNotThrow(() -> guard.assertCourseMutable(c));
 	}
 
+	@Test
+	void assertNoInFlightArchiveOp_archivedCourseWithInFlightOp_throws409() {
+		// The unarchive guard rejects an overlapping in-flight op, but — unlike
+		// assertCourseMutable — must NOT throw merely because the course is
+		// archived (unarchive acts on an archived course).
+		Course c = course();
+		c.archive(Instant.now());
+		UUID opId = UUID.randomUUID();
+		when(operationCourseRepository.findAllByCourseId(COURSE_ID))
+				.thenReturn(List.of(new ServerOperationCourse(opId, COURSE_ID)));
+		when(operationRepository.findById(opId))
+				.thenReturn(Optional.of(op(opId, ServerOperationType.UNARCHIVE_COURSE, ServerOperationStatus.APPROVED)));
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+				() -> guard.assertNoInFlightArchiveOp(c));
+		assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+	}
+
+	@Test
+	void assertNoInFlightArchiveOp_archivedCourseNoInFlightOp_doesNotThrow() {
+		// Archived + only a COMPLETED op -> straggler-retry unarchive is allowed:
+		// the archived flag alone must NOT block this path.
+		Course c = course();
+		c.archive(Instant.now());
+		UUID opId = UUID.randomUUID();
+		when(operationCourseRepository.findAllByCourseId(COURSE_ID))
+				.thenReturn(List.of(new ServerOperationCourse(opId, COURSE_ID)));
+		when(operationRepository.findById(opId))
+				.thenReturn(Optional.of(op(opId, ServerOperationType.ARCHIVE_COURSE, ServerOperationStatus.COMPLETED)));
+
+		assertDoesNotThrow(() -> guard.assertNoInFlightArchiveOp(c));
+	}
+
 	private static void setId(Object target, UUID id) {
 		try {
 			java.lang.reflect.Field f = target.getClass().getDeclaredField("id");

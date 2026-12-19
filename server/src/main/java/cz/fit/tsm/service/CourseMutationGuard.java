@@ -57,6 +57,24 @@ public class CourseMutationGuard {
 		}
 	}
 
+	/**
+	 * In-flight-only guard for the unarchive path (§3.5b). Unarchive must NOT be
+	 * blocked by {@link Course#isArchived()} — an archived course is exactly what
+	 * unarchive acts on, and a straggler-retry unarchive is permitted even when
+	 * {@code archived_at} is already null. But two overlapping archive/unarchive
+	 * ops must still be rejected, so {@code requestUnarchive} calls this instead
+	 * of {@link #assertCourseMutable(Course)}. A completed op is not in flight, so
+	 * straggler-retry stays allowed.
+	 *
+	 * @throws ResponseStatusException 409 if an archive/unarchive op is in flight.
+	 */
+	public void assertNoInFlightArchiveOp(Course course) {
+		if (hasInFlightArchiveOp(course.getId())) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT,
+					"An archive/unarchive operation is in progress for this course");
+		}
+	}
+
 	private boolean hasInFlightArchiveOp(UUID courseId) {
 		return operationCourseRepository.findAllByCourseId(courseId).stream()
 				.map(ServerOperationCourse::getOperationId)
