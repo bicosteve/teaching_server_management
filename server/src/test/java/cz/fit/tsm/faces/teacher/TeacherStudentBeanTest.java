@@ -43,7 +43,8 @@ class TeacherStudentBeanTest {
 				Mockito.mock(EnrollmentQueryService.class),
 				Mockito.mock(HomeBean.class),
 				Mockito.mock(TeacherCourseBean.class),
-				Mockito.mock(StudentAccountDeletionService.class));
+				Mockito.mock(StudentAccountDeletionService.class),
+				Mockito.mock(cz.fit.tsm.service.StudentCsvPreviewService.class));
 	}
 
 	@Test
@@ -108,7 +109,8 @@ class TeacherStudentBeanTest {
 				enrollmentQueryService,
 				homeBean,
 				courseBean,
-				deletionService);
+				deletionService,
+				Mockito.mock(cz.fit.tsm.service.StudentCsvPreviewService.class));
 
 		// Mock FacesContext to satisfy Messages.get()/info() calls
 		FacesContext mockCtx = Mockito.mock(FacesContext.class);
