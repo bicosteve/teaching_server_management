@@ -366,4 +366,43 @@ class StudentTeamQueryTest {
 
 		assertTrue(query.teamsForProject(PROJECT_ID).isEmpty());
 	}
+
+	@Test
+	void teamsForProjectIncludesTeamWithNoMembers() {
+		// A team with no membership rows still appears, with an empty member list.
+		UUID t1 = UUID.randomUUID();
+		when(teamRepository.findByProjectId(eq(PROJECT_ID)))
+				.thenReturn(List.of(team(t1, PROJECT_ID, "Lonely Team")));
+		when(teamMembershipRepository.findByProjectId(eq(PROJECT_ID))).thenReturn(List.of());
+
+		List<ProjectTeamView> views = query.teamsForProject(PROJECT_ID);
+
+		assertEquals(1, views.size());
+		assertEquals("Lonely Team", views.get(0).teamName());
+		assertTrue(views.get(0).members().isEmpty());
+	}
+
+	@Test
+	void teamsForProjectEmitsRawMemberWhenUserUnresolvable() {
+		// A membership whose studentId no longer resolves to a User is still emitted,
+		// carrying the raw id with null username/fullName rather than being dropped.
+		UUID t1 = UUID.randomUUID();
+		UUID ghost = UUID.randomUUID();
+		when(teamRepository.findByProjectId(eq(PROJECT_ID)))
+				.thenReturn(List.of(team(t1, PROJECT_ID, "Team One")));
+		when(teamMembershipRepository.findByProjectId(eq(PROJECT_ID)))
+				.thenReturn(List.of(new TeamMembership(t1, ghost, PROJECT_ID)));
+		// No user resolves for the ghost id.
+		when(userRepository.findAllById(org.mockito.ArgumentMatchers.anyIterable()))
+				.thenReturn(List.of());
+
+		List<ProjectTeamView> views = query.teamsForProject(PROJECT_ID);
+
+		assertEquals(1, views.size());
+		assertEquals(1, views.get(0).members().size());
+		ProjectTeamView.Member m = views.get(0).members().get(0);
+		assertEquals(ghost, m.studentId());
+		assertEquals(null, m.username());
+		assertEquals(null, m.fullName());
+	}
 }

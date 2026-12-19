@@ -263,6 +263,10 @@ public class StudentTeamQuery {
 	}
 
 	private static String fullName(User user) {
-		return user.getFirstName() + " " + user.getLastName();
+		// Null-safe: a missing name part must not render as the literal "null"
+		// (e.g. "null Smith"); treat it as empty and trim the result.
+		String first = user.getFirstName() == null ? "" : user.getFirstName();
+		String last = user.getLastName() == null ? "" : user.getLastName();
+		return (first + " " + last).trim();
 	}
 }
