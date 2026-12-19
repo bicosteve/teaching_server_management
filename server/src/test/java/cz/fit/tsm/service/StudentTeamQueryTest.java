@@ -17,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
+import cz.fit.tsm.dto.ProjectTeamView;
 import cz.fit.tsm.dto.StudentTeamView;
 import cz.fit.tsm.model.Project;
 import cz.fit.tsm.model.ServerOperation;
@@ -317,5 +318,52 @@ class StudentTeamQueryTest {
 				ServerOperationType.IMPORT_TEAMS, ServerOperationStatus.PENDING)).thenReturn(List.of());
 
 		assertTrue(query.myTeam(s, COURSE_ID).isEmpty());
+	}
+
+	@Test
+	void teamsForProjectGroupsMembersByTeamWithNames() {
+		UUID t1 = UUID.randomUUID();
+		UUID t2 = UUID.randomUUID();
+		UUID s1 = UUID.randomUUID();
+		UUID s2 = UUID.randomUUID();
+		UUID s3 = UUID.randomUUID();
+		User u1 = user(s1, "bob", "A1", "Bob", "B");
+		User u2 = user(s2, "alice", "A2", "Alice", "A");
+		User u3 = user(s3, "carol", "A3", "Carol", "C");
+
+		when(teamRepository.findByProjectId(eq(PROJECT_ID)))
+				.thenReturn(List.of(team(t1, PROJECT_ID, "Team One"), team(t2, PROJECT_ID, "Team Two")));
+		when(teamMembershipRepository.findByProjectId(eq(PROJECT_ID))).thenReturn(List.of(
+				new TeamMembership(t1, s1, PROJECT_ID),
+				new TeamMembership(t1, s2, PROJECT_ID),
+				new TeamMembership(t2, s3, PROJECT_ID)));
+		when(userRepository.findAllById(org.mockito.ArgumentMatchers.anyIterable()))
+				.thenReturn(List.of(u1, u2, u3));
+
+		List<ProjectTeamView> views = query.teamsForProject(PROJECT_ID);
+
+		assertEquals(2, views.size());
+		// Sorted by team name: "Team One" then "Team Two".
+		ProjectTeamView first = views.get(0);
+		assertEquals("Team One", first.teamName());
+		assertEquals(2, first.members().size());
+		// Members sorted by username: "alice" before "bob".
+		assertEquals("alice", first.members().get(0).username());
+		assertEquals("Alice A", first.members().get(0).fullName());
+		assertEquals("bob", first.members().get(1).username());
+		assertEquals("Bob B", first.members().get(1).fullName());
+
+		ProjectTeamView second = views.get(1);
+		assertEquals("Team Two", second.teamName());
+		assertEquals(1, second.members().size());
+		assertEquals("carol", second.members().get(0).username());
+		assertEquals(s3, second.members().get(0).studentId());
+	}
+
+	@Test
+	void teamsForProjectReturnsEmptyWhenNoTeams() {
+		when(teamRepository.findByProjectId(eq(PROJECT_ID))).thenReturn(List.of());
+
+		assertTrue(query.teamsForProject(PROJECT_ID).isEmpty());
 	}
 }

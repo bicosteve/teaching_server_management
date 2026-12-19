@@ -1,15 +1,19 @@
 package cz.fit.tsm.service;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 
+import cz.fit.tsm.dto.ProjectTeamView;
 import cz.fit.tsm.dto.StudentTeamView;
 import cz.fit.tsm.model.Project;
 import cz.fit.tsm.model.ServerOperation;
@@ -117,6 +121,49 @@ public class StudentTeamQuery {
 			}
 		}
 		return Optional.empty();
+	}
+
+	/**
+	 * All provisioned teams on a project with their members' display info, for the
+	 * teacher's read-only "who is on each team" view. Teams with no members still
+	 * appear (empty member list). Members are sorted by username and teams by name
+	 * for stable output. Pending (unapproved) teams are not included — this view
+	 * reflects only teams that have been provisioned.
+	 */
+	public List<ProjectTeamView> teamsForProject(UUID projectId) {
+		List<Team> teams = teamRepository.findByProjectId(projectId);
+		if (teams.isEmpty()) {
+			return List.of();
+		}
+
+		List<TeamMembership> memberships = teamMembershipRepository.findByProjectId(projectId);
+		Set<UUID> studentIds = memberships.stream()
+				.map(TeamMembership::getStudentId)
+				.collect(Collectors.toCollection(LinkedHashSet::new));
+		Map<UUID, User> usersById = userRepository.findAllById(studentIds).stream()
+				.collect(Collectors.toMap(User::getId, Function.identity()));
+
+		Map<UUID, List<TeamMembership>> membershipsByTeam = memberships.stream()
+				.collect(Collectors.groupingBy(TeamMembership::getTeamId));
+
+		List<ProjectTeamView> result = new ArrayList<>();
+		for (Team team : teams) {
+			List<ProjectTeamView.Member> members = membershipsByTeam
+					.getOrDefault(team.getId(), List.of()).stream()
+					.map(m -> {
+						User user = usersById.get(m.getStudentId());
+						return user != null
+								? new ProjectTeamView.Member(user.getId(), user.getUsername(), fullName(user))
+								: new ProjectTeamView.Member(m.getStudentId(), null, null);
+					})
+					.sorted(Comparator.comparing(ProjectTeamView.Member::username,
+							Comparator.nullsLast(Comparator.naturalOrder())))
+					.collect(Collectors.toList());
+			result.add(new ProjectTeamView(team.getId(), team.getName(), members));
+		}
+		result.sort(Comparator.comparing(ProjectTeamView::teamName,
+				Comparator.nullsLast(Comparator.naturalOrder())));
+		return result;
 	}
 
 	private Set<UUID> pendingStudentIds(UUID courseId) {

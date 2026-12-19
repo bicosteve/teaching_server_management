@@ -108,6 +108,36 @@
             </p:dataTable>
     </p:card>
 
+    <p:card styleClass="mb-3">
+        <h2 class="text-base font-medium m-0 mb-3">#{msg['teacher.project.teams.heading']}</h2>
+        <p:dataTable id="projectTeams" value="#{teacherProjectBean.projects}" var="project"
+                     stripedRows="false" styleClass="w-full" tableStyle="width:100%"
+                     emptyMessage="#{msg['teacher.course.projectsEmpty']}">
+            <p:column headerText="#{msg['teacher.project.col.name']}">
+                <span class="text-sm font-medium block mb-2">#{project.name()}</span>
+                <p:dataTable value="#{teacherProjectBean.projectTeams(project.id())}" var="team"
+                             stripedRows="true" styleClass="w-full"
+                             emptyMessage="#{msg['teacher.project.teams.empty']}">
+                    <p:column headerText="#{msg['teacher.project.teams.col.team']}" style="width:30%">
+                        <span class="text-sm font-normal">#{team.teamName()}</span>
+                    </p:column>
+                    <p:column headerText="#{msg['teacher.project.teams.col.members']}">
+                        <span class="text-sm font-normal text-color-secondary"
+                              rendered="#{empty team.members()}">#{msg['teacher.project.teams.noMembers']}</span>
+                        <ul class="list-none p-0 m-0" rendered="#{not empty team.members()}">
+                            <ui:repeat value="#{team.members()}" var="member">
+                                <li class="text-sm font-normal mb-1">
+                                    <span class="font-medium">#{member.fullName()}</span>
+                                    <span class="text-color-secondary"> (#{member.username()})</span>
+                                </li>
+                            </ui:repeat>
+                        </ul>
+                    </p:column>
+                </p:dataTable>
+            </p:column>
+        </p:dataTable>
+    </p:card>
+
     <p:dialog id="firewallDialog" widgetVar="firewallDialogWv"
             header="#{msg['teacher.firewall.heading']}" modal="true" resizable="false"
             draggable="false" closeOnEscape="true" width="600"

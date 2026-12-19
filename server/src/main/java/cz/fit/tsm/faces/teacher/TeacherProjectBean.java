@@ -16,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import cz.fit.tsm.dto.CourseResponse;
 import cz.fit.tsm.dto.ProjectResponse;
+import cz.fit.tsm.dto.ProjectTeamView;
 import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
@@ -28,6 +29,7 @@ import cz.fit.tsm.repository.ProjectRepository;
 import cz.fit.tsm.repository.TeamRepository;
 import cz.fit.tsm.service.FirewallRuleService;
 import cz.fit.tsm.service.ProjectService;
+import cz.fit.tsm.service.StudentTeamQuery;
 import cz.fit.tsm.service.TeamImportService;
 import cz.fit.tsm.service.csv.CsvFormatException;
 import jakarta.inject.Named;
@@ -60,6 +62,7 @@ public class TeacherProjectBean implements Serializable {
 	private final FirewallRuleService firewallRuleService;
 	private final TeamRepository teamRepository;
 	private final FirewallRulesRepository firewallRulesRepository;
+	private final StudentTeamQuery studentTeamQuery;
 
 	private String newProjectName;
 	private LocalDateTime newProjectDeadline;
@@ -73,7 +76,7 @@ public class TeacherProjectBean implements Serializable {
 	public TeacherProjectBean(ProjectService projectService, TeamImportService teamImportService,
 			ProjectRepository projectRepository, HomeBean homeBean, @Lazy TeacherCourseBean courseBean,
 			FirewallRuleService firewallRuleService, TeamRepository teamRepository,
-			FirewallRulesRepository firewallRulesRepository) {
+			FirewallRulesRepository firewallRulesRepository, StudentTeamQuery studentTeamQuery) {
 		this.projectService = projectService;
 		this.teamImportService = teamImportService;
 		this.projectRepository = projectRepository;
@@ -82,6 +85,7 @@ public class TeacherProjectBean implements Serializable {
 		this.firewallRuleService = firewallRuleService;
 		this.teamRepository = teamRepository;
 		this.firewallRulesRepository = firewallRulesRepository;
+		this.studentTeamQuery = studentTeamQuery;
 	}
 
 	/**
@@ -230,6 +234,19 @@ public class TeacherProjectBean implements Serializable {
 		return teamRepository.findByProjectId(projectId).stream()
 				.map(this::toTeamRow)
 				.toList();
+	}
+
+	/**
+	 * The provisioned student teams on a project with their members' display info,
+	 * for the teacher's read-only "who is on each team" view. Thin pass-through to
+	 * {@link StudentTeamQuery#teamsForProject(UUID)}, loaded fresh on render. Empty
+	 * when {@code projectId} is null.
+	 */
+	public List<ProjectTeamView> projectTeams(UUID projectId) {
+		if (projectId == null) {
+			return List.of();
+		}
+		return studentTeamQuery.teamsForProject(projectId);
 	}
 
 	private TeamRow toTeamRow(Team team) {
