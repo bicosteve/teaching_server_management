@@ -18,6 +18,7 @@ import org.springframework.web.context.annotation.SessionScope;
 import org.springframework.web.server.ResponseStatusException;
 
 import cz.fit.tsm.dto.CourseResponse;
+import cz.fit.tsm.dto.EmailSendLogView;
 import cz.fit.tsm.dto.IssuedCredential;
 import cz.fit.tsm.dto.StudentImportDiff;
 import cz.fit.tsm.dto.StudentCsvPreviewRow;
@@ -27,6 +28,7 @@ import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.faces.common.Messages;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
+import cz.fit.tsm.repository.EmailSendLogRepository;
 import cz.fit.tsm.service.EnrollmentQueryService;
 import cz.fit.tsm.service.StudentAccountDeletionService;
 import cz.fit.tsm.service.StudentCsvPreviewService;
@@ -55,6 +57,7 @@ public class TeacherStudentBean implements Serializable {
 	private final TeacherCourseBean courseBean;
 	private final StudentAccountDeletionService studentAccountDeletionService;
 	private final StudentCsvPreviewService previewService;
+	private final EmailSendLogRepository emailSendLogRepository;
 
 	private StudentImportResultResponse result;
 	private List<StudentCsvPreviewRow> preview;
@@ -63,13 +66,15 @@ public class TeacherStudentBean implements Serializable {
 			EnrollmentQueryService enrollmentQueryService, HomeBean homeBean,
 			@Lazy TeacherCourseBean courseBean,
 			StudentAccountDeletionService studentAccountDeletionService,
-			StudentCsvPreviewService previewService) {
+			StudentCsvPreviewService previewService,
+			EmailSendLogRepository emailSendLogRepository) {
 		this.studentImportService = studentImportService;
 		this.enrollmentQueryService = enrollmentQueryService;
 		this.homeBean = homeBean;
 		this.courseBean = courseBean;
 		this.studentAccountDeletionService = studentAccountDeletionService;
 		this.previewService = previewService;
+		this.emailSendLogRepository = emailSendLogRepository;
 	}
 
 	@PreAuthorize("hasRole('TEACHER')")
@@ -283,5 +288,27 @@ public class TeacherStudentBean implements Serializable {
 		} catch (ResponseStatusException ex) {
 			Messages.error(ex.getReason() != null ? ex.getReason() : Messages.get("f5.delete.requested"));
 		}
+	}
+	/**
+	 * The F6 send-status window rows for the teacher's latest completed import batch:
+	 * each student's email and whether their set-password-link email was SENT or FAILED.
+	 * Resolved from the DB (not request state) so it survives a page reload. Empty when
+	 * there is no completed batch or no current user/course.
+	 */
+	public List<EmailSendLogView> getEmailLog() {
+		UserResponse user = homeBean.getCurrentUser();
+		CourseResponse course = courseBean.getSelectedCourse();
+		if (user == null || course == null) {
+			return List.of();
+		}
+		return studentImportService.latestCompletedImportOperationId(course.id(), user.id())
+				.map(opId -> emailSendLogRepository.findByOperationIdOrderBySentAtAsc(opId).stream()
+						.map(r -> new EmailSendLogView(r.getEmail(), r.getStatus(), r.getError()))
+						.toList())
+				.orElse(List.of());
+	}
+
+	public boolean isHasEmailLog() {
+		return !getEmailLog().isEmpty();
 	}
 }
