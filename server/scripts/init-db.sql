@@ -140,6 +140,16 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS email_send_log (
+	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+	operation_id UUID NOT NULL REFERENCES server_operations (id) ON DELETE CASCADE,
+	login TEXT NOT NULL,
+	email TEXT,
+	status TEXT NOT NULL CHECK (status IN ('SENT', 'FAILED')),
+	error TEXT,
+	sent_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
 	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 	token TEXT NOT NULL UNIQUE,
@@ -167,5 +177,6 @@ CREATE INDEX IF NOT EXISTS idx_server_operation_courses_course_id ON server_oper
 CREATE INDEX IF NOT EXISTS idx_server_operation_projects_project_id ON server_operation_projects (project_id);
 CREATE INDEX IF NOT EXISTS idx_server_operation_teams_team_id ON server_operation_teams (team_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id ON audit_logs (user_id);
+CREATE INDEX IF NOT EXISTS idx_email_send_log_operation_id ON email_send_log (operation_id);
 CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user_id ON password_reset_tokens (user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_users_admission_number ON users (admission_number) WHERE admission_number IS NOT NULL;
