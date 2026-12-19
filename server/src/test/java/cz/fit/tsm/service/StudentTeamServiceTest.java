@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -27,10 +28,13 @@ import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationProject;
 import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.model.ServerOperationType;
+import cz.fit.tsm.dto.StudentTeamView;
+import cz.fit.tsm.model.Project;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.repository.EnrollmentRepository;
+import cz.fit.tsm.repository.ProjectRepository;
 import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.UserRepository;
@@ -53,6 +57,7 @@ class StudentTeamServiceTest {
 	private StudentTeamQuery studentTeamQuery;
 	private ServerOperationRepository serverOperationRepository;
 	private ServerOperationProjectRepository serverOperationProjectRepository;
+	private ProjectRepository projectRepository;
 	private StudentTeamService service;
 
 	private final StudentTeamPayloadFactory payloadFactory = new StudentTeamPayloadFactory();
@@ -64,8 +69,28 @@ class StudentTeamServiceTest {
 		studentTeamQuery = Mockito.mock(StudentTeamQuery.class);
 		serverOperationRepository = Mockito.mock(ServerOperationRepository.class);
 		serverOperationProjectRepository = Mockito.mock(ServerOperationProjectRepository.class);
+		projectRepository = Mockito.mock(ProjectRepository.class);
 		service = new StudentTeamService(userRepository, enrollmentRepository, studentTeamQuery,
-				payloadFactory, serverOperationRepository, serverOperationProjectRepository);
+				payloadFactory, serverOperationRepository, serverOperationProjectRepository,
+				projectRepository);
+
+		// Default: the owner has no existing team in the course, so the deadline-collision
+		// check is a no-op. Individual tests override myTeam to exercise the collision rule.
+		when(studentTeamQuery.myTeam(any(), any())).thenReturn(Optional.empty());
+		// Default: any project lookup resolves to a project with some deadline, so the
+		// collision check never NPEs on the pre-existing happy-path tests.
+		when(projectRepository.findById(any())).thenReturn(
+				Optional.of(project(PROJECT_ID, COURSE_ID, Instant.parse("2030-01-01T00:00:00Z"))));
+	}
+
+	private static Project project(UUID id, UUID courseId, Instant deadline) {
+		Project p = new Project(courseId, "P-" + id, "ASSIGNMENT", deadline);
+		setField(p, Project.class, "id", id);
+		return p;
+	}
+
+	private static StudentTeamView teamView(UUID projectId, UUID ownerId) {
+		return new StudentTeamView(projectId, "owner", ownerId, List.of(), StudentTeamView.Status.PENDING);
 	}
 
 	private static void setField(Object target, Class<?> declaring, String name, Object value) {
@@ -291,5 +316,80 @@ class StudentTeamServiceTest {
 				() -> service.registerTeam(owner, COURSE_ID, PROJECT_ID, List.of(ghost)));
 		assertEquals(true, ex.getReason().contains("studentTeam.memberNotFound"));
 		verify(serverOperationRepository, never()).save(any());
+	}
+
+	@Test
+	void rejectsAttachWhenSameCourseSameExactDeadline() {
+		UUID owner = UUID.randomUUID();
+		UUID projectA = UUID.randomUUID();
+		UUID projectB = UUID.randomUUID();
+		Instant deadline = Instant.parse("2030-06-01T12:00:00Z");
+
+		when(userRepository.findById(eq(owner))).thenReturn(Optional.of(user(owner, "owner", "A0")));
+		stubActiveRoster(owner);
+		when(studentTeamQuery.teamedStudentIds(eq(COURSE_ID))).thenReturn(Set.of());
+		// Owner already on projectA (deadline D) in this course.
+		when(studentTeamQuery.myTeam(eq(owner), eq(COURSE_ID)))
+				.thenReturn(Optional.of(teamView(projectA, owner)));
+		when(projectRepository.findById(eq(projectA)))
+				.thenReturn(Optional.of(project(projectA, COURSE_ID, deadline)));
+		// Target projectB in the same course with the SAME exact deadline.
+		when(projectRepository.findById(eq(projectB)))
+				.thenReturn(Optional.of(project(projectB, COURSE_ID, deadline)));
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+				() -> service.registerTeam(owner, COURSE_ID, projectB, List.of()));
+		assertEquals(true, ex.getReason().contains("studentTeam.deadlineCollision"));
+		verify(serverOperationRepository, never()).save(any());
+	}
+
+	@Test
+	void allowsAttachWhenSameCourseDifferentDeadline() {
+		UUID owner = UUID.randomUUID();
+		UUID projectA = UUID.randomUUID();
+		UUID projectB = UUID.randomUUID();
+		Instant deadlineD = Instant.parse("2030-06-01T12:00:00Z");
+		Instant deadlineD2 = Instant.parse("2030-07-01T12:00:00Z");
+
+		when(userRepository.findById(eq(owner))).thenReturn(Optional.of(user(owner, "owner", "A0")));
+		stubActiveRoster(owner);
+		when(studentTeamQuery.teamedStudentIds(eq(COURSE_ID))).thenReturn(Set.of());
+		when(studentTeamQuery.myTeam(eq(owner), eq(COURSE_ID)))
+				.thenReturn(Optional.of(teamView(projectA, owner)));
+		when(projectRepository.findById(eq(projectA)))
+				.thenReturn(Optional.of(project(projectA, COURSE_ID, deadlineD)));
+		// Target projectB in the same course but with a DIFFERENT deadline.
+		when(projectRepository.findById(eq(projectB)))
+				.thenReturn(Optional.of(project(projectB, COURSE_ID, deadlineD2)));
+		stubOpSaveAssignsId();
+
+		UUID returned = service.registerTeam(owner, COURSE_ID, projectB, List.of());
+
+		assertEquals(SAVED_OP_ID, returned);
+		verify(serverOperationRepository).save(any(ServerOperation.class));
+	}
+
+	@Test
+	void allowsAttachWhenDifferentCourseSameDeadline() {
+		UUID owner = UUID.randomUUID();
+		UUID otherCourse = UUID.randomUUID();
+		UUID projectB = UUID.randomUUID();
+		Instant deadline = Instant.parse("2030-06-01T12:00:00Z");
+
+		when(userRepository.findById(eq(owner))).thenReturn(Optional.of(user(owner, "owner", "A0")));
+		when(enrollmentRepository.findByCourseIdAndStatus(eq(otherCourse), eq(EnrollmentStatus.ACTIVE)))
+				.thenReturn(List.of(new Enrollment(otherCourse, owner)));
+		when(studentTeamQuery.teamedStudentIds(eq(otherCourse))).thenReturn(Set.of());
+		// The owner's existing team is in COURSE_ID; registering in a different course means
+		// myTeam(owner, otherCourse) is empty -> no collision, scoping proven.
+		when(studentTeamQuery.myTeam(eq(owner), eq(otherCourse))).thenReturn(Optional.empty());
+		when(projectRepository.findById(eq(projectB)))
+				.thenReturn(Optional.of(project(projectB, otherCourse, deadline)));
+		stubOpSaveAssignsId();
+
+		UUID returned = service.registerTeam(owner, otherCourse, projectB, List.of());
+
+		assertEquals(SAVED_OP_ID, returned);
+		verify(serverOperationRepository).save(any(ServerOperation.class));
 	}
 }

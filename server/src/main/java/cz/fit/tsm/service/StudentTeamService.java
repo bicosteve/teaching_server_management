@@ -1,9 +1,11 @@
 package cz.fit.tsm.service;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -15,14 +17,17 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import cz.fit.tsm.dto.StudentTeamView;
 import cz.fit.tsm.model.Enrollment;
 import cz.fit.tsm.model.EnrollmentStatus;
+import cz.fit.tsm.model.Project;
 import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationProject;
 import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.model.ServerOperationType;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.repository.EnrollmentRepository;
+import cz.fit.tsm.repository.ProjectRepository;
 import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.UserRepository;
@@ -57,17 +62,20 @@ public class StudentTeamService {
 	private final StudentTeamPayloadFactory payloadFactory;
 	private final ServerOperationRepository serverOperationRepository;
 	private final ServerOperationProjectRepository serverOperationProjectRepository;
+	private final ProjectRepository projectRepository;
 
 	public StudentTeamService(UserRepository userRepository, EnrollmentRepository enrollmentRepository,
 			StudentTeamQuery studentTeamQuery, StudentTeamPayloadFactory payloadFactory,
 			ServerOperationRepository serverOperationRepository,
-			ServerOperationProjectRepository serverOperationProjectRepository) {
+			ServerOperationProjectRepository serverOperationProjectRepository,
+			ProjectRepository projectRepository) {
 		this.userRepository = userRepository;
 		this.enrollmentRepository = enrollmentRepository;
 		this.studentTeamQuery = studentTeamQuery;
 		this.payloadFactory = payloadFactory;
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationProjectRepository = serverOperationProjectRepository;
+		this.projectRepository = projectRepository;
 	}
 
 	/**
@@ -80,7 +88,7 @@ public class StudentTeamService {
 	 *         the course, or a member is already on a team.
 	 */
 	public UUID registerTeam(UUID ownerId, UUID courseId, UUID projectId, List<UUID> memberIds) {
-		// Task 4: deadline-collision check goes here
+		assertNoDeadlineCollision(ownerId, courseId, projectId);
 
 		User owner = userRepository.findById(ownerId)
 				.orElseThrow(() -> reject("studentTeam.ownerNotFound"));
@@ -132,6 +140,48 @@ public class StudentTeamService {
 				saved.getId(), projectId, ownerId, distinctMembers.size());
 
 		return saved.getId();
+	}
+
+	/**
+	 * Enforces decision #9: a team may not be attached to two projects in the SAME
+	 * course whose {@link Project#getDeadline() deadline} is exactly equal. The check
+	 * is scoped strictly to {@code courseId} — the owner's existing team is looked up
+	 * only within this course (via {@link StudentTeamQuery#myTeam}), and only projects
+	 * belonging to this course are considered.
+	 *
+	 * @throws ResponseStatusException {@code UNPROCESSABLE_ENTITY} with key
+	 *     {@code studentTeam.deadlineCollision} if the owner's existing team in the
+	 *     course is attached to a different project whose deadline equals the target's.
+	 */
+	private void assertNoDeadlineCollision(UUID ownerId, UUID courseId, UUID targetProjectId) {
+		// No existing team in this course -> nothing to collide with.
+		Optional<StudentTeamView> existing = studentTeamQuery.myTeam(ownerId, courseId);
+		if (existing.isEmpty()) {
+			return;
+		}
+		UUID existingProjectId = existing.get().projectId();
+		// Same project the team is already on -> not a collision.
+		if (existingProjectId == null || existingProjectId.equals(targetProjectId)) {
+			return;
+		}
+
+		Instant targetDeadline = deadlineInCourse(targetProjectId, courseId);
+		Instant existingDeadline = deadlineInCourse(existingProjectId, courseId);
+		if (targetDeadline != null && targetDeadline.equals(existingDeadline)) {
+			throw reject("studentTeam.deadlineCollision");
+		}
+	}
+
+	/**
+	 * The deadline of the project, but only when it belongs to {@code courseId}
+	 * (scoping guard). Returns {@code null} if the project is unknown or in another
+	 * course, in which case it cannot participate in a collision.
+	 */
+	private Instant deadlineInCourse(UUID projectId, UUID courseId) {
+		return projectRepository.findById(projectId)
+				.filter(project -> courseId.equals(project.getCourseId()))
+				.map(Project::getDeadline)
+				.orElse(null);
 	}
 
 	private static ResponseStatusException reject(String messageKey) {
