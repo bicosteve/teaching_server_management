@@ -4,5 +4,6 @@ public enum UserRole {
  ADMIN,
  TEACHER,
  STUDENT,
- TA
+ TA,
+ AGENT
 }

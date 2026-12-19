@@ -13,6 +13,9 @@ public final class RoleHomes {
 			case TEACHER -> "/teacher/index";
 			case STUDENT -> "/student/index";
 			case TA -> "/teacher/index";
+			// AGENT is an API-only service account (F18 SSH-recovery cron): it
+			// never browses the web UI, so it has no home page — send it to login.
+			case AGENT -> "/login";
 		};
 	}
 
