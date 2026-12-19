@@ -32,6 +32,7 @@ import cz.fit.tsm.repository.CourseRepository;
 import cz.fit.tsm.model.Enrollment;
 import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.repository.EnrollmentRepository;
+import cz.fit.tsm.repository.ProjectRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
@@ -210,7 +211,9 @@ class StudentImportApprovalTest {
 				org.mockito.Mockito.mock(StudentEmailService.class),
 				org.mockito.Mockito.mock(CourseArchiveView.class),
 				org.mockito.Mockito.mock(PasswordResetTokenService.class),
-				org.mockito.Mockito.mock(SshRecoveryEmailService.class));
+				org.mockito.Mockito.mock(SshRecoveryEmailService.class),
+				org.mockito.Mockito.mock(StudentTeamQuery.class),
+				org.mockito.Mockito.mock(ProjectRepository.class));
 
 		svc.approve(opId, adminId);
 

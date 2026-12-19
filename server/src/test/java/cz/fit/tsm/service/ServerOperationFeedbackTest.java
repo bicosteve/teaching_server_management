@@ -13,6 +13,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -33,16 +34,24 @@ import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.CourseStatus;
 import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationCourse;
+import cz.fit.tsm.model.ServerOperationProject;
 import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.model.ServerOperationType;
+import cz.fit.tsm.model.Project;
+import cz.fit.tsm.model.User;
+import cz.fit.tsm.model.UserRole;
+import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.repository.CourseRepository;
 import cz.fit.tsm.repository.EnrollmentRepository;
+import cz.fit.tsm.repository.ProjectRepository;
 import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.UserRepository;
 import cz.fit.tsm.service.csv.ParsedStudentCsv;
 import cz.fit.tsm.service.csv.ParsedStudentRow;
+import cz.fit.tsm.service.csv.ParsedTeamCsv;
+import cz.fit.tsm.service.csv.ParsedTeamRow;
 
 /**
  * Tests for execution feedback on {@link ServerOperationService}.
@@ -67,6 +76,8 @@ class ServerOperationFeedbackTest {
 	private FolderProvisioningView folderProvisioningView;
 	private SubmissionScanView submissionScanView;
 	private EnrollmentRepository enrollmentRepository;
+	private StudentTeamQuery studentTeamQuery;
+	private ProjectRepository projectRepository;
 	private ServerOperationService service;
 
 	@BeforeEach
@@ -83,6 +94,8 @@ class ServerOperationFeedbackTest {
 		folderProvisioningView = Mockito.mock(FolderProvisioningView.class);
 		submissionScanView = Mockito.mock(SubmissionScanView.class);
 		enrollmentRepository = Mockito.mock(EnrollmentRepository.class);
+		studentTeamQuery = Mockito.mock(StudentTeamQuery.class);
+		projectRepository = Mockito.mock(ProjectRepository.class);
 
 		service = new ServerOperationService(
 			serverOperationRepository,
@@ -103,7 +116,9 @@ class ServerOperationFeedbackTest {
 				Mockito.mock(StudentEmailService.class),
 				Mockito.mock(CourseArchiveView.class),
 				Mockito.mock(PasswordResetTokenService.class),
-				Mockito.mock(SshRecoveryEmailService.class));
+				Mockito.mock(SshRecoveryEmailService.class),
+				studentTeamQuery,
+				projectRepository);
 	}
 
 	private ServerOperation approvedCreateCourseOp() {
@@ -643,5 +658,88 @@ class ServerOperationFeedbackTest {
 		verify(userRepository, never()).save(any());
 		verify(enrollmentRepository, never()).deleteByCourseIdAndStudentId(any(), any());
 		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
+	}
+
+	// ---- Student-team approval-time race resolver (IMPORT_TEAMS) ----
+
+	private static final UUID PROJECT_ID = UUID.randomUUID();
+	private static final UUID STUDENT_S_ID = UUID.randomUUID();
+
+	/** An APPROVED IMPORT_TEAMS op whose payload contains member S (admission A_S). */
+	private ServerOperation approvedTeamsOpWithMemberS() {
+		ParsedTeamCsv parsed = new ParsedTeamCsv(List.of(
+				new ParsedTeamRow(1, "teamname", "A_S")),
+				List.of());
+		Map<String, Object> payload = TeamImportPayload.encode(parsed);
+		ServerOperation op = new ServerOperation(
+				ServerOperationType.IMPORT_TEAMS, payload,
+				ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+		return op;
+	}
+
+	private User studentS() {
+		User u = new User("Sam", "Student", "s@x.com", "hash",
+				UserRole.STUDENT, "s", UserStatus.ACTIVE, "A_S", "2024");
+		setIdViaReflection(u, STUDENT_S_ID);
+		return u;
+	}
+
+	/**
+	 * Approval-time race: member S is already provisioned on an earlier-approved
+	 * team in the same course, so executing THIS op would double-assign S. The
+	 * guard must reject it — no executeApproved call, op FAILED with the
+	 * memberAlreadyTeamed key.
+	 */
+	@Test
+	void secondApprovalRejectedWhenMemberAlreadyProvisioned() {
+		ServerOperation op = approvedTeamsOpWithMemberS();
+		Course course = new Course(UUID.randomUUID(), "Course", "D", "2024", CourseStatus.APPROVED);
+		setIdViaReflection(course, COURSE_ID);
+		Project project = new Project(COURSE_ID, "P1", "SOLO", java.time.Instant.now());
+		setIdViaReflection(project, PROJECT_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationProjectRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationProject(OP_ID, PROJECT_ID)));
+		when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(project));
+		when(userRepository.findByAdmissionNumber("A_S")).thenReturn(Optional.of(studentS()));
+		// S is already on a provisioned (earlier-approved) team in course C.
+		when(studentTeamQuery.provisionedStudentIds(COURSE_ID)).thenReturn(Set.of(STUDENT_S_ID));
+
+		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("s"));
+
+		// Must NOT execute the import — that would double-assign S.
+		verify(teamImportService, never()).executeApproved(any(), any(), any());
+		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
+		assertEquals("operation.skipped.memberAlreadyTeamed", op.getExecutionResult());
+	}
+
+	/**
+	 * No conflict: S is on no provisioned team, so the op proceeds normally —
+	 * executeApproved IS called and the op completes.
+	 */
+	@Test
+	void approvalProceedsWhenNoConflict() {
+		ServerOperation op = approvedTeamsOpWithMemberS();
+		Course course = new Course(UUID.randomUUID(), "Course", "D", "2024", CourseStatus.APPROVED);
+		setIdViaReflection(course, COURSE_ID);
+		Project project = new Project(COURSE_ID, "P1", "SOLO", java.time.Instant.now());
+		setIdViaReflection(project, PROJECT_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationProjectRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationProject(OP_ID, PROJECT_ID)));
+		when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(project));
+		when(userRepository.findByAdmissionNumber("A_S")).thenReturn(Optional.of(studentS()));
+		// No one is provisioned yet — no overlap.
+		when(studentTeamQuery.provisionedStudentIds(COURSE_ID)).thenReturn(Set.of());
+
+		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("s"));
+
+		verify(teamImportService).executeApproved(eq(PROJECT_ID), eq(op), any());
+		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
 	}
 }
