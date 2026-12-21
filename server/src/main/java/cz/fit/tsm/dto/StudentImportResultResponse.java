@@ -1,6 +1,7 @@
 package cz.fit.tsm.dto;
 
 import java.util.List;
+import java.util.UUID;
 
 import cz.fit.tsm.dto.StudentImportDiff;
 
@@ -20,7 +21,16 @@ public record StudentImportResultResponse(
     int pending,
     int errors,
     List<StudentImportRowOutcome> rows,
- StudentImportDiff diff) {
+ StudentImportDiff diff,
+ UUID provisioningOperationId) {
+
+    /**
+     * Seven-argument compatibility constructor (no OS provisioning queue yet).
+     */
+    public StudentImportResultResponse(int created, int updated, int alreadyEnrolled, int pending,
+            int errors, List<StudentImportRowOutcome> rows, StudentImportDiff diff) {
+        this(created, updated, alreadyEnrolled, pending, errors, rows, diff, null);
+    }
 
     /**
      * Builds the response from the per-row outcomes, deriving the counts.
@@ -42,13 +52,23 @@ public record StudentImportResultResponse(
                 case ERROR -> errors++;
             }
         }
-        return new StudentImportResultResponse(created, updated, alreadyEnrolled, pending, errors, List.copyOf(rows), null);
+        return new StudentImportResultResponse(created, updated, alreadyEnrolled, pending, errors, List.copyOf(rows), null, null);
     }
 
  /**
   * Returns a copy of this response with the given diff attached (used for preview responses).
   */
  public StudentImportResultResponse withDiff(StudentImportDiff diff) {
-  return new StudentImportResultResponse(created, updated, alreadyEnrolled, pending, errors, rows, diff);
+  return new StudentImportResultResponse(created, updated, alreadyEnrolled, pending, errors, rows, diff,
+          provisioningOperationId);
+ }
+
+ /**
+  * Returns a copy of this response carrying the queued Linux provisioning
+  * operation id (null when no eligible row queued OS work).
+  */
+ public StudentImportResultResponse withProvisioningOperationId(UUID provisioningOperationId) {
+  return new StudentImportResultResponse(created, updated, alreadyEnrolled, pending, errors, rows, diff,
+          provisioningOperationId);
  }
 }

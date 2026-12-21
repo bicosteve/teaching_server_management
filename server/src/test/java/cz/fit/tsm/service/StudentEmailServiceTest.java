@@ -1,5 +1,6 @@
 package cz.fit.tsm.service;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -12,16 +13,24 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import cz.fit.tsm.dto.IssuedCredential;
 import cz.fit.tsm.model.EmailSendLog;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.repository.UserRepository;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -40,8 +49,10 @@ class StudentEmailServiceTest {
 	private final UserRepository userRepository = mock(UserRepository.class);
 	private final EmailSendLogWriter logWriter = mock(EmailSendLogWriter.class);
 	private final MessageSource messageSource = mock(MessageSource.class);
+	private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
 	private final StudentEmailService service =
-			new StudentEmailService(mailSender, userRepository, logWriter, messageSource, "no-reply@tsm.local");
+			new StudentEmailService(mailSender, userRepository, logWriter, messageSource, "no-reply@tsm.local",
+					transactionManager);
 
 	StudentEmailServiceTest() {
 		// Subject/body resolved from i18n; echo the arg so the body carries the link.
@@ -162,5 +173,152 @@ class StudentEmailServiceTest {
 		ArgumentCaptor<SimpleMailMessage> msg = ArgumentCaptor.forClass(SimpleMailMessage.class);
 		verify(mailSender).send(msg.capture());
 		assertEquals("Set your password for your student account", msg.getValue().getSubject());
+	}
+
+	// ── Task 4: after-commit credential email scheduling ─────────────────────
+
+	@Test
+	void afterCommitSchedulesDeliveryOnlyAfterCommitWithCopiedCredentialsAndRequiresNew() {
+		UUID opId = UUID.randomUUID();
+		User student = userWithEmail("a@x.com");
+		when(userRepository.findByUsername("login01")).thenReturn(Optional.of(student));
+		when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+		List<IssuedCredential> credentials = new ArrayList<>(
+				List.of(new IssuedCredential("login01", "https://set/late")));
+		TransactionSynchronizationManager.initSynchronization();
+		try {
+			service.sendCredentialEmailsAfterCommit(opId, credentials);
+
+			// No synchronous fallback: nothing sent before commit.
+			verify(mailSender, never()).send(any(SimpleMailMessage.class));
+			verify(logWriter, never()).record(any());
+			verify(transactionManager, never()).getTransaction(any());
+
+			// Mutating the caller list after scheduling cannot change what is sent.
+			credentials.clear();
+			for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+				sync.afterCommit();
+			}
+
+			verify(transactionManager).getTransaction(argThat(def -> def != null
+					&& def.getPropagationBehavior() == TransactionDefinition.PROPAGATION_REQUIRES_NEW));
+			ArgumentCaptor<SimpleMailMessage> msg = ArgumentCaptor.forClass(SimpleMailMessage.class);
+			verify(mailSender).send(msg.capture());
+			assertTrue(String.join(" ", msg.getValue().getText()).contains("https://set/late"));
+			ArgumentCaptor<EmailSendLog> row = ArgumentCaptor.forClass(EmailSendLog.class);
+			verify(logWriter).record(row.capture());
+			assertEquals("SENT", row.getValue().getStatus());
+		}
+		finally {
+			TransactionSynchronizationManager.clearSynchronization();
+		}
+	}
+
+	@Test
+	void afterCommitRegistersNothingOnRolledBackTransaction() {
+		UUID opId = UUID.randomUUID();
+		User student = userWithEmail("a@x.com");
+		when(userRepository.findByUsername("login01")).thenReturn(Optional.of(student));
+		when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+		TransactionSynchronizationManager.initSynchronization();
+		try {
+			service.sendCredentialEmailsAfterCommit(opId,
+					List.of(new IssuedCredential("login01", "https://set/rolledback")));
+
+			for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+				sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+			}
+
+			verify(mailSender, never()).send(any(SimpleMailMessage.class));
+			verify(logWriter, never()).record(any());
+			verify(transactionManager, never()).getTransaction(any());
+		}
+		finally {
+			TransactionSynchronizationManager.clearSynchronization();
+		}
+	}
+
+	@Test
+	void afterCommitRequiresActiveTransactionSynchronization() {
+		IllegalStateException ex = assertThrows(IllegalStateException.class,
+				() -> service.sendCredentialEmailsAfterCommit(UUID.randomUUID(),
+						List.of(new IssuedCredential("login01", "https://set/no-tx"))));
+		assertTrue(ex.getMessage().contains("synchronization"));
+		verify(mailSender, never()).send(any(SimpleMailMessage.class));
+		verify(logWriter, never()).record(any());
+	}
+
+	@Test
+	void afterCommitEmptyCredentialsDoesNotSendOrOpenTransaction() {
+		TransactionSynchronizationManager.initSynchronization();
+		try {
+			service.sendCredentialEmailsAfterCommit(UUID.randomUUID(), List.of());
+			for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+				sync.afterCommit();
+			}
+			verify(mailSender, never()).send(any(SimpleMailMessage.class));
+			verify(logWriter, never()).record(any());
+			verify(transactionManager, never()).getTransaction(any());
+		}
+		finally {
+			TransactionSynchronizationManager.clearSynchronization();
+		}
+	}
+
+	@Test
+	void afterCommitDeliveryFailureIsContainedAndDoesNotRecoverSynchronously() {
+		UUID opId = UUID.randomUUID();
+		User student = userWithEmail("a@x.com");
+		when(userRepository.findByUsername("login01")).thenReturn(Optional.of(student));
+		when(transactionManager.getTransaction(any())).thenThrow(new RuntimeException("tx unavailable"));
+		TransactionSynchronizationManager.initSynchronization();
+		try {
+			service.sendCredentialEmailsAfterCommit(opId,
+					List.of(new IssuedCredential("login01", "https://set/fail")));
+
+			assertDoesNotThrow(() -> {
+				for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+					sync.afterCommit();
+				}
+			});
+
+			// Delivery is attempted once after commit; it is not retried via a
+			// synchronous fallback and does not rethrow into the committed caller.
+			verify(transactionManager).getTransaction(any());
+			verify(mailSender, never()).send(any(SimpleMailMessage.class));
+			verify(logWriter, never()).record(any());
+		}
+		finally {
+			TransactionSynchronizationManager.clearSynchronization();
+		}
+	}
+
+	@Test
+	void afterCommitCommitFailureDoesNotEscapeToCommittedRegistration() {
+		UUID opId = UUID.randomUUID();
+		User student = userWithEmail("a@x.com");
+		when(userRepository.findByUsername("login01")).thenReturn(Optional.of(student));
+		SimpleTransactionStatus status = new SimpleTransactionStatus();
+		when(transactionManager.getTransaction(any())).thenReturn(status);
+		doThrow(new RuntimeException("email transaction commit failed"))
+				.when(transactionManager).commit(status);
+		TransactionSynchronizationManager.initSynchronization();
+		try {
+			service.sendCredentialEmailsAfterCommit(opId,
+					List.of(new IssuedCredential("login01", "https://set/commit-fail")));
+
+			assertDoesNotThrow(() -> {
+				for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+					sync.afterCommit();
+				}
+			});
+
+			verify(mailSender).send(any(SimpleMailMessage.class));
+			verify(transactionManager).commit(status);
+			verify(transactionManager, never()).rollback(any());
+		}
+		finally {
+			TransactionSynchronizationManager.clearSynchronization();
+		}
 	}
 }

@@ -93,7 +93,9 @@ class StudentImportApprovalTest {
 				org.mockito.Mockito.mock(CourseMutationGuard.class),
 				org.mockito.Mockito.mock(PendingOperationGuard.class),
 				org.mockito.Mockito.mock(StudentEmailService.class),
-				org.mockito.Mockito.mock(AuditService.class));
+				org.mockito.Mockito.mock(AuditService.class),
+				org.mockito.Mockito.mock(StudentProvisioningService.class),
+				org.mockito.Mockito.mock(jakarta.persistence.EntityManager.class));
 	}
 
 	private ServerOperation pendingImportOp(ParsedStudentCsv parsed) {

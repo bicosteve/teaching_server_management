@@ -86,9 +86,11 @@ private CustomUserDetailsService customUserDetailsService;
 @Test
 void importReturnsResultForOwner() throws Exception {
 UUID courseId = UUID.randomUUID();
+UUID provisioningOperationId = UUID.randomUUID();
 StudentImportResultResponse response = StudentImportResultResponse.from(List.of(
 		new StudentImportRowOutcome(1, ImportOutcome.CREATED, "f1.import.row.created", "aanderson"),
-		new StudentImportRowOutcome(2, ImportOutcome.ERROR, "f1.import.row.invalidEmail", null)));
+		new StudentImportRowOutcome(2, ImportOutcome.ERROR, "f1.import.row.invalidEmail", null)))
+		.withProvisioningOperationId(provisioningOperationId);
 when(studentImportService.enrollNow(eq(courseId), any(), any(InputStream.class)))
 		.thenReturn(new StudentImportService.ImportExecutionResult(response, List.of()));
 
@@ -106,6 +108,7 @@ mockMvc.perform(multipart("/api/teacher/courses/{courseId}/students/import", cou
 		.andExpect(jsonPath("$.created").value(1))
 		.andExpect(jsonPath("$.errors").value(1))
 		.andExpect(jsonPath("$.rows[0].login").value("aanderson"))
+		.andExpect(jsonPath("$.provisioningOperationId").value(provisioningOperationId.toString()))
 		// credentials must never appear in the REST response
 		.andExpect(jsonPath("$.credentials").doesNotExist())
 		.andExpect(jsonPath("$.rows[0].password").doesNotExist());

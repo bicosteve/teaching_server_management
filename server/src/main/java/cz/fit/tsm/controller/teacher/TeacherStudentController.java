@@ -31,11 +31,14 @@ import cz.fit.tsm.service.StudentImportService;
 /**
  * REST parallel surface for the student CSV import (the JSF UI is the primary
  * one). Accepts a multipart CSV and <em>enrols every valid row immediately</em>
- * (teacher owns registration — no admin approval), returning the import result:
- * counts and per-row outcomes. This mirrors the JSF Register action
+ * (teacher owns registration — no admin approval), returning the web import
+ * result: counts, per-row outcomes and the optional queued Linux provisioning
+ * operation id. This mirrors the JSF Register action
  * ({@code TeacherStudentBean.register} -> {@code enrollNow}) so both surfaces
- * have the same semantics. The generated credentials are deliberately not
- * returned here: they are a browser/session concern streamed by
+ * have the same semantics: web enrollment and a separate PENDING
+ * {@code PROVISION_STUDENTS} operation commit together, and credential emails
+ * are scheduled only after commit. The generated credentials are deliberately
+ * not returned here: they are a browser/session concern streamed by
  * {@link TeacherCredentialsDownloadController}, so no plaintext password ever
  * leaves through this API.
  */

@@ -40,12 +40,15 @@ import cz.fit.tsm.service.csv.CsvFormatException;
 import jakarta.inject.Named;
 
 /**
- * Backs the teacher's "Manage Students" view: accepts a CSV upload, which
- * validates the rows and enqueues an admin-approval request for the selected
- * course (PR #18 C1) — no users are created here. Holds the upload preview plus
- * the set-password links from the most recent approved import so the teacher can
- * download them (re-downloadable for the session). The download carries
- * {@code login,set_password_url} links, never plaintext passwords (PR #18 C3).
+ * Backs the teacher's "Manage Students" view: accepts a CSV upload, validates
+ * the rows for preview (creating no users), and lets the teacher immediately
+ * register the previewed rows for the selected course. Immediate registration
+ * commits web users/enrolments and credentials together with a separate PENDING
+ * Linux provisioning operation; credential emails are scheduled after commit.
+ * Holds the upload preview plus the set-password links from the most recent
+ * completed registration so the teacher can download them (re-downloadable for
+ * the session). The download carries {@code login,set_password_url} links,
+ * never plaintext passwords (PR #18 C3).
  */
 @Named
 @Component
@@ -119,9 +122,10 @@ public class TeacherStudentBean implements Serializable {
 	}
 
 	/**
-	 * Item 4: commits the previewed CSV. Enqueues a PENDING import of the SAME
-	 * file bytes the teacher previewed, then clears the preview so the screen
-	 * returns to its idle state. Does nothing when there is no active preview.
+	 * Item 4: commits the previewed CSV. Immediately registers the SAME file
+	 * bytes the teacher previewed (web enrolment plus a separate queued Linux
+	 * provisioning operation) and clears the preview so the screen returns to
+	 * its idle state. Does nothing when there is no active preview.
 	 */
 	@PreAuthorize("hasRole('TEACHER')")
 	public void register() {
@@ -137,8 +141,9 @@ public class TeacherStudentBean implements Serializable {
 		this.result = null;
 		try (InputStream in = new java.io.ByteArrayInputStream(pendingCsv)) {
 			// Teacher owns registration: enrol immediately (no admin approval).
-			// enrollNow does the real work, records a COMPLETED audit op, and
-			// sends the credential emails itself — so the bean needs no email wiring.
+			// enrollNow records the COMPLETED web audit/credential op, queues
+			// separate Linux provisioning, and schedules credential emails after
+			// commit — so the bean needs no email wiring.
 			this.result = studentImportService.enrollNow(course.id(), user.id(), in).response();
 			Messages.info(Messages.get("f1.import.enrolled"));
 			clearPreview();
@@ -229,10 +234,9 @@ public class TeacherStudentBean implements Serializable {
 
 	/**
 	 * The set-password links for the selected course's most recent COMPLETED
-	 * import, resolved on demand (never stashed), so the teacher sees the current
-	 * approved batch — not a stale one — and the download works in a later session
-	 * after an admin approves (PR #18 C2/C3). Empty when no course is selected or
-	 * nothing has completed.
+	 * registration, resolved on demand (never stashed), so the teacher sees the
+	 * current committed batch — not a stale one — and the download works in a
+	 * later session. Empty when no course is selected or nothing has completed.
 	 */
 	private List<IssuedCredential> currentCredentials() {
 		if (credentialsResolverForTest != null) {
