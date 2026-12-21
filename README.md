@@ -241,6 +241,16 @@ Linux client. The client still appends group membership rather than revoking
 removed members (TSM-05), so database roster removal does not establish Linux
 access revocation.
 
+### Database upgrade: SSH recovery agent role (TSM-04)
+
+Fresh initialization now accepts the existing `AGENT` service role. Existing
+PostgreSQL volumes need an explicit constraint upgrade; restarting Compose does
+not apply it. See the [TSM-04 upgrade runbook](docs/database/tsm-04-agent-role.md)
+for preflight, approved execution, locking, verification, and recovery. Do not
+reset a database volume to apply this change.
+
+### PostgreSQL integration tests
+
 The PostgreSQL-backed suite is opt-in (not discovered by default Surefire).
 Use JDK 25 and a **disposable** PostgreSQL database initialized from
 `server/scripts/init-db.sql`. It commits fixtures without cleaning up:
