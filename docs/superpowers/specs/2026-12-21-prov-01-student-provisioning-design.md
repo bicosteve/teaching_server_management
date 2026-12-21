@@ -1,12 +1,12 @@
 # PROV-01: immediate web registration, separate Linux provisioning
 
-Status: proposed; awaiting full-design approval. No product implementation yet.
+Status: approved by the user on 2026-12-21; implementation plan written and self-reviewed, awaiting plan review. No product implementation yet.
 
 ## Intent and agreed direction
 
 Teachers must be able to register students in the web application immediately. Linux account provisioning must separately require administrator approval and real client execution. A failed or partially executed Linux operation must not be presented as completed registration/provisioning, remove web access, or lose issued credentials.
 
-The user approved this separation in principle. The detailed choices below are engineering recommendations, not yet user-approved requirements.
+The user approved the separation in principle and subsequently approved this complete design. The detailed choices below originated as engineering recommendations and are now the implementation baseline.
 
 ## Constraints
 
@@ -139,7 +139,7 @@ Reverting code does not undo web registrations, emails, OS changes or queued new
 - [x] Define zero/partial failures, explicit no-work, recovery and legacy limitations.
 - [x] Record compatibility, non-goals, external races and non-reversible effects.
 - [x] Builder-style self-review without subagents; this is not independent review.
-- [ ] User approves this complete design.
-- [ ] Write incremental implementation plan after design approval.
+- [x] User approves this complete design (2026-12-21: “Yes, approve. Proceed”).
+- [x] Write incremental implementation plan after design approval: `docs/superpowers/plans/2026-12-21-prov-01-student-provisioning.md`.
 - [ ] Reproduce with failing regression tests, implement, verify and self-review.
 - [ ] Ask separately before push/new PR; no merge/deployment approval implied.
