@@ -147,7 +147,8 @@ public class StudentTeamService {
 			boolean ownerEdit) {
 		// A missing course has no active enrollments; reuse the enrollment rejection.
 		courseRepository.lockById(courseId).orElseThrow(() -> reject("studentTeam.ownerNotActive"));
-		boolean projectInCourse = projectRepository.findById(projectId)
+		// "No project" in the form submits null; reject it like any project outside the course.
+		boolean projectInCourse = projectId != null && projectRepository.findById(projectId)
 				.map(project -> courseId.equals(project.getCourseId()))
 				.orElse(false);
 		if (!projectInCourse) {
@@ -228,12 +229,25 @@ public class StudentTeamService {
 		if (team.status() == StudentTeamView.Status.PENDING) {
 			UUID opId = ownerPendingTeamOpId(ownerId, courseId)
 					.orElseThrow(() -> reject("studentTeam.noTeam"));
+			// The PENDING status above came from an unlocked read; an admin may have approved
+			// since. Re-check under the row lock so an approved op is never deleted.
+			String current = serverOperationRepository.lockStatusById(opId).orElse(null);
+			if (ServerOperationStatus.APPROVED.name().equals(current)) {
+				throw reject("studentTeam.withdrawApprovedUnsupported");
+			}
+			if (!ServerOperationStatus.PENDING.name().equals(current)) {
+				throw reject("studentTeam.noTeam");
+			}
 			// delete() re-checks ownership (requestedBy == ownerId) and cancels the request.
 			serverOperationService.delete(opId, ownerId);
 			log.info("withdraw: cancelled pending team op={} owner={} course={}", opId, ownerId, courseId);
 			return;
 		}
 
+		if (team.status() == StudentTeamView.Status.APPROVED && !ownerId.equals(team.ownerId())) {
+			// Only the owner may withdraw; a member has no team of their own to withdraw.
+			throw reject("studentTeam.noTeam");
+		}
 		if (team.status() == StudentTeamView.Status.APPROVED) {
 			// The client may already be executing it; deleting it now could orphan Linux state.
 			throw reject("studentTeam.withdrawApprovedUnsupported");

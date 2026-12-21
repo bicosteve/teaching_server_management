@@ -463,6 +463,31 @@ class StudentTeamProvisioningIT {
  serverOperationRepository.findById(annTeam).orElseThrow().getStatus());
  }
 
+ /** An approval committed while withdraw waits must win: the approved op survives. */
+ @Test
+ void withdrawRacingApprovalDoesNotDeleteApprovedTeam() throws Exception {
+ Fixture f = enrolledFixture();
+ UUID annTeam = registerTeam(f, f.ann(), f.bob());
+ ExecutorService executor = Executors.newSingleThreadExecutor();
+ try {
+ Future<?> withdraw = inTransaction(() -> {
+ // An admin approval in progress: the op row is updated but not yet committed.
+ jdbcTemplate.update("update server_operations set status = 'APPROVED' where id = ?", annTeam);
+ Future<?> started = executor.submit(
+ () -> studentTeamService.withdraw(f.ann().getId(), f.project().getCourseId()));
+ assertStillBlocked(started);
+ return started;
+ });
+ ExecutionException failure = assertThrows(ExecutionException.class, () -> withdraw.get(30, TimeUnit.SECONDS));
+ assertReason("studentTeam.withdrawApprovedUnsupported", failure.getCause());
+ assertEquals(ServerOperationStatus.APPROVED,
+ serverOperationRepository.findById(annTeam).orElseThrow().getStatus());
+ }
+ finally {
+ executor.shutdownNow();
+ }
+ }
+
  @Test
  void requestForProjectInAnotherCourseIsRejected() {
  Fixture f = enrolledFixture();
@@ -551,8 +576,8 @@ class StudentTeamProvisioningIT {
  while (System.nanoTime() < until) {
  assertTrue(!future.isDone(), "competing operation finished before waiting for the course lock");
  Boolean waiting = jdbcTemplate.queryForObject(
- "select exists(select 1 from pg_stat_activity where datname = current_database() "
-							+ "and wait_event_type = 'Lock' and pid <> pg_backend_pid())",
+ // Count only a backend blocked by THIS transaction, not unrelated waiters.
+ "select exists(select 1 from pg_stat_activity where pg_backend_pid() = any(pg_blocking_pids(pid)))",
  Boolean.class);
  if (Boolean.TRUE.equals(waiting)) {
  assertTrue(!future.isDone());

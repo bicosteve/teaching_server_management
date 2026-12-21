@@ -435,6 +435,16 @@ class StudentTeamServiceTest {
 		verify(serverOperationRepository, never()).save(any());
 	}
 
+	/** The form's "No project" choice submits null; it must be a validation error, not a 500. */
+	@Test
+	void rejectsNullProject() {
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+			() -> service.registerTeam(UUID.randomUUID(), COURSE_ID, null, List.of()));
+		assertEquals("studentTeam.projectNotInCourse", ex.getReason());
+		verify(projectRepository, never()).findById(any());
+		verify(serverOperationRepository, never()).save(any());
+	}
+
 	@Test
 	void rejectsProjectFromAnotherCourse() {
 		when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(
@@ -472,6 +482,16 @@ class StudentTeamServiceTest {
 			PROJECT_ID, "owner", owner, List.of(), StudentTeamView.Status.APPROVED)));
 		ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.withdraw(owner, COURSE_ID));
 		assertEquals("studentTeam.withdrawApprovedUnsupported", ex.getReason());
+		verify(serverOperationService, never()).delete(any(), any());
+	}
+
+	@Test
+	void memberWithdrawingApprovedTeamGetsNoTeam() {
+		UUID member = UUID.randomUUID();
+		when(studentTeamQuery.myTeam(member, COURSE_ID)).thenReturn(Optional.of(new StudentTeamView(
+			PROJECT_ID, "owner", UUID.randomUUID(), List.of(), StudentTeamView.Status.APPROVED)));
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.withdraw(member, COURSE_ID));
+		assertEquals("studentTeam.noTeam", ex.getReason());
 		verify(serverOperationService, never()).delete(any(), any());
 	}
 
@@ -559,11 +579,30 @@ class StudentTeamServiceTest {
 				eq(owner), eq(ServerOperationStatus.PENDING))).thenReturn(List.of(op));
 		when(serverOperationProjectRepository.findByOperationId(eq(opId)))
 				.thenReturn(Optional.of(new ServerOperationProject(opId, PROJECT_ID)));
+		when(serverOperationRepository.lockStatusById(opId)).thenReturn(Optional.of("PENDING"));
 		doNothing().when(serverOperationService).delete(any(), any());
 
 		service.withdraw(owner, COURSE_ID);
 
 		verify(serverOperationService).delete(eq(opId), eq(owner));
+	}
+
+	/** An approval that commits while withdraw waits for the op row must not be deleted. */
+	@Test
+	void withdrawRechecksStatusUnderRowLock() {
+		UUID owner = UUID.randomUUID();
+		UUID opId = UUID.randomUUID();
+		when(studentTeamQuery.myTeam(eq(owner), eq(COURSE_ID)))
+			.thenReturn(Optional.of(teamView(PROJECT_ID, owner)));
+		when(serverOperationRepository.findByRequestedByAndStatusOrderByCreatedAtDesc(
+			eq(owner), eq(ServerOperationStatus.PENDING))).thenReturn(List.of(importTeamsOp(opId, owner)));
+		when(serverOperationProjectRepository.findByOperationId(eq(opId)))
+			.thenReturn(Optional.of(new ServerOperationProject(opId, PROJECT_ID)));
+		when(serverOperationRepository.lockStatusById(opId)).thenReturn(Optional.of("APPROVED"));
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.withdraw(owner, COURSE_ID));
+		assertEquals("studentTeam.withdrawApprovedUnsupported", ex.getReason());
+		verify(serverOperationService, never()).delete(any(), any());
 	}
 
 	@Test

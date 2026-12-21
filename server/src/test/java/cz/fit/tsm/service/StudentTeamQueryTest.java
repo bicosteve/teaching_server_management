@@ -139,8 +139,8 @@ class StudentTeamQueryTest {
 		stubInFlight(op);
 		when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
 		when(userRepository.findByAdmissionNumber("A1")).thenReturn(Optional.of(pendingMember));
-		stubMembership(PROJECT_ID, provisionedMember, "owner");
-		assertEquals(Set.of(pendingMember.getId(), provisionedMember), query.teamedStudentIds(COURSE_ID));
+		stubMemberships(PROJECT_ID, "owner", owner.getId(), provisionedMember);
+		assertEquals(Set.of(pendingMember.getId(), owner.getId(), provisionedMember), query.teamedStudentIds(COURSE_ID));
 		assertEquals(Set.of(), query.teamedStudentIdsExcludingOwner(COURSE_ID, owner.getId()));
 	}
 
@@ -156,6 +156,27 @@ class StudentTeamQueryTest {
 		assertEquals(Set.of(member.getId()), query.teamedStudentIdsExcludingOwner(COURSE_ID, owner.getId()));
 		stubMembership(PROJECT_ID, member.getId(), "other");
 		assertEquals(Set.of(member.getId()), query.teamedStudentIdsExcludingOwner(COURSE_ID, owner.getId()));
+	}
+
+	/** A team named after the owner exempts nobody unless the owner is actually on it. */
+	@Test
+	void excludingOwnerIgnoresSameNamedTeamWithoutOwner() {
+		User owner = user(UUID.randomUUID(), "owner", "A0", "Own", "Er");
+		UUID member = UUID.randomUUID();
+		when(projectRepository.findByCourseId(COURSE_ID)).thenReturn(List.of(project(PROJECT_ID, COURSE_ID)));
+		when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+		stubMemberships(PROJECT_ID, "owner", member);
+		assertEquals(Set.of(member), query.teamedStudentIdsExcludingOwner(COURSE_ID, owner.getId()));
+	}
+
+	private void stubMemberships(UUID projectId, String teamName, UUID... studentIds) {
+		UUID teamId = UUID.randomUUID();
+		when(teamRepository.findByProjectId(projectId)).thenReturn(List.of(team(teamId, projectId, teamName)));
+		List<TeamMembership> memberships = new java.util.ArrayList<>();
+		for (UUID studentId : studentIds) {
+			memberships.add(new TeamMembership(teamId, studentId, projectId));
+		}
+		when(teamMembershipRepository.findByProjectId(projectId)).thenReturn(memberships);
 	}
 
 	private void stubInFlight(ServerOperation... ops) {

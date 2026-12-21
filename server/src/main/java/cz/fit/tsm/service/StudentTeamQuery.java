@@ -37,7 +37,8 @@ import cz.fit.tsm.service.csv.ParsedTeamRow;
  * Read-only projection of the derived student-team state (PR #18). There is no
  * student-team table: a team is either an in-flight {@code IMPORT_TEAMS} operation
  * (members encoded in its jsonb payload, team_name = owner's username) that is
- * PENDING admin approval or APPROVED but not yet executed, or a provisioned {@code teams}/{@code team_members} pair created
+ * PENDING admin approval or APPROVED but not yet executed, or a provisioned
+ * {@code teams}/{@code team_members} pair created
  * when the operation is executed. This service unifies both views so the student
  * UI and the team-formation guards can ask "who is already on a team?" and "what
  * is my team?" without caring which state a team is in.
@@ -84,8 +85,8 @@ public class StudentTeamQuery {
 
 	/**
 	 * Like {@link #teamedStudentIds}, but ignores reservations held by the owner's
-	 * own team: provisioned teams named after the owner's username and in-flight
-	 * operations the owner requested. Used when the owner edits or re-attaches
+	 * own team: provisioned teams named after the owner's username that the owner
+	 * belongs to, and in-flight operations the owner requested. Used when the owner edits or re-attaches
 	 * their team, so that keeping current teammates is allowed. Reservations held
 	 * by any other team still count, so a mere member cannot use this exemption.
 	 */
@@ -96,9 +97,16 @@ public class StudentTeamQuery {
 		for (UUID projectId : projectIds) {
 			Map<UUID, String> namesById = teamRepository.findByProjectId(projectId).stream()
 					.collect(Collectors.toMap(Team::getId, Team::getName));
-			for (TeamMembership membership : teamMembershipRepository.findByProjectId(projectId)) {
-				String teamName = namesById.get(membership.getTeamId());
-				if (ownerTeamName == null || !ownerTeamName.equals(teamName)) {
+			List<TeamMembership> memberships = teamMembershipRepository.findByProjectId(projectId);
+			// The owner's own team: named after the owner AND containing the owner. A same-named
+			// team the owner is not on (for example from a teacher CSV) exempts nobody.
+			Set<UUID> ownTeamIds = memberships.stream()
+					.filter(m -> ownerId.equals(m.getStudentId()))
+					.map(TeamMembership::getTeamId)
+					.filter(teamId -> ownerTeamName != null && ownerTeamName.equals(namesById.get(teamId)))
+					.collect(Collectors.toSet());
+			for (TeamMembership membership : memberships) {
+				if (!ownTeamIds.contains(membership.getTeamId())) {
 					result.add(membership.getStudentId());
 				}
 			}

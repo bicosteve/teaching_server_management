@@ -37,6 +37,14 @@ public interface ServerOperationRepository extends JpaRepository<ServerOperation
 	List<ServerOperation> findByTypeAndStatusInOrderByCreatedAtDesc(
 			ServerOperationType type, Collection<ServerOperationStatus> statuses);
 
+	/**
+	 * Locks the operation row ({@code FOR UPDATE}) and returns its current status, read
+	 * from the database rather than the persistence context. A concurrent approval either
+	 * committed first (its status is returned) or waits until this transaction ends.
+	 */
+	@Query(value = "select status from server_operations where id = :id for update", nativeQuery = true)
+	Optional<String> lockStatusById(@Param("id") UUID id);
+
 	List<ServerOperation> findByRequestedByOrderByCreatedAtDesc(UUID requestedBy);
 
 	List<ServerOperation> findByRequestedByAndStatusOrderByCreatedAtDesc(UUID requestedBy, ServerOperationStatus status);

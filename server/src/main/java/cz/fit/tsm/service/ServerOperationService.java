@@ -20,7 +20,6 @@ import org.springframework.web.server.ResponseStatusException;
 import cz.fit.tsm.dto.ServerOperationResponse;
 import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.CourseStatus;
-import cz.fit.tsm.model.Project;
 import cz.fit.tsm.model.Enrollment;
 import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.FirewallRules;
@@ -40,7 +39,6 @@ import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.ServerOperationTeamRepository;
-import cz.fit.tsm.repository.ProjectRepository;
 import cz.fit.tsm.repository.UserRepository;
 
 @Service
@@ -67,8 +65,6 @@ public class ServerOperationService {
 	private final StudentEmailService studentEmailService;
 	private final PasswordResetTokenService passwordResetTokenService;
 	private final SshRecoveryEmailService sshRecoveryEmailService;
-	private final StudentTeamQuery studentTeamQuery;
-	private final ProjectRepository projectRepository;
 
 	public ServerOperationService(ServerOperationRepository serverOperationRepository,
 			ServerOperationCourseRepository serverOperationCourseRepository,
@@ -88,9 +84,7 @@ public class ServerOperationService {
 			StudentEmailService studentEmailService,
 			CourseArchiveView courseArchiveView,
 			PasswordResetTokenService passwordResetTokenService,
-			SshRecoveryEmailService sshRecoveryEmailService,
-			StudentTeamQuery studentTeamQuery,
-			ProjectRepository projectRepository) {
+			SshRecoveryEmailService sshRecoveryEmailService) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
 		this.serverOperationProjectRepository = serverOperationProjectRepository;
@@ -110,8 +104,6 @@ public class ServerOperationService {
 		this.courseArchiveView = courseArchiveView;
 		this.passwordResetTokenService = passwordResetTokenService;
 		this.sshRecoveryEmailService = sshRecoveryEmailService;
-		this.studentTeamQuery = studentTeamQuery;
-		this.projectRepository = projectRepository;
 	}
 
 	@Transactional(readOnly = true)
