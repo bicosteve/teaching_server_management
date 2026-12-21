@@ -1,5 +1,6 @@
 package cz.fit.tsm.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -31,6 +32,18 @@ public interface ServerOperationRepository extends JpaRepository<ServerOperation
 
 	List<ServerOperation> findByTypeAndStatusOrderByCreatedAtDesc(
 			ServerOperationType type, ServerOperationStatus status);
+
+	/** IMPORT_TEAMS reservations use this with the in-flight statuses (PENDING, APPROVED). */
+	List<ServerOperation> findByTypeAndStatusInOrderByCreatedAtDesc(
+			ServerOperationType type, Collection<ServerOperationStatus> statuses);
+
+	/**
+	 * Locks the operation row ({@code FOR UPDATE}) and returns its current status, read
+	 * from the database rather than the persistence context. A concurrent approval either
+	 * committed first (its status is returned) or waits until this transaction ends.
+	 */
+	@Query(value = "select status from server_operations where id = :id for update", nativeQuery = true)
+	Optional<String> lockStatusById(@Param("id") UUID id);
 
 	List<ServerOperation> findByRequestedByOrderByCreatedAtDesc(UUID requestedBy);
 

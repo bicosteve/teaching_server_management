@@ -20,7 +20,6 @@ import org.springframework.web.server.ResponseStatusException;
 import cz.fit.tsm.dto.ServerOperationResponse;
 import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.CourseStatus;
-import cz.fit.tsm.model.Project;
 import cz.fit.tsm.model.Enrollment;
 import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.FirewallRules;
@@ -40,7 +39,6 @@ import cz.fit.tsm.repository.ServerOperationCourseRepository;
 import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.ServerOperationTeamRepository;
-import cz.fit.tsm.repository.ProjectRepository;
 import cz.fit.tsm.repository.UserRepository;
 
 @Service
@@ -67,8 +65,6 @@ public class ServerOperationService {
 	private final StudentEmailService studentEmailService;
 	private final PasswordResetTokenService passwordResetTokenService;
 	private final SshRecoveryEmailService sshRecoveryEmailService;
-	private final StudentTeamQuery studentTeamQuery;
-	private final ProjectRepository projectRepository;
 
 	public ServerOperationService(ServerOperationRepository serverOperationRepository,
 			ServerOperationCourseRepository serverOperationCourseRepository,
@@ -88,9 +84,7 @@ public class ServerOperationService {
 			StudentEmailService studentEmailService,
 			CourseArchiveView courseArchiveView,
 			PasswordResetTokenService passwordResetTokenService,
-			SshRecoveryEmailService sshRecoveryEmailService,
-			StudentTeamQuery studentTeamQuery,
-			ProjectRepository projectRepository) {
+			SshRecoveryEmailService sshRecoveryEmailService) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
 		this.serverOperationProjectRepository = serverOperationProjectRepository;
@@ -110,8 +104,6 @@ public class ServerOperationService {
 		this.courseArchiveView = courseArchiveView;
 		this.passwordResetTokenService = passwordResetTokenService;
 		this.sshRecoveryEmailService = sshRecoveryEmailService;
-		this.studentTeamQuery = studentTeamQuery;
-		this.projectRepository = projectRepository;
 	}
 
 	@Transactional(readOnly = true)
@@ -244,36 +236,19 @@ public class ServerOperationService {
 							.map(ServerOperationProject::getProjectId)
 							.orElseThrow(() -> new IllegalStateException(
 									"IMPORT_TEAMS operation " + operationId + " has no linked project"));
-					// Feedback-time conflict guard: updates may retain the same team or
-					// replace named teams on this project, but cannot claim a student
-					// assigned to a different logical team elsewhere in the course.
-					UUID courseId = projectRepository.findById(projectId)
-							.map(Project::getCourseId)
-							.orElse(null);
-					// A missing project means we cannot resolve the course — skip the guard
-					// and fall through to the normal execute rather than block the op.
-					if (courseId != null) {
-						boolean conflict = studentTeamQuery.hasProvisionedTeamConflict(courseId, projectId,
-								TeamImportPayload.decodeRows(operation.getPayload()));
-						if (conflict) {
-							operation.markFailed("operation.skipped.memberAlreadyTeamed");
-							serverOperationRepository.save(operation);
-							log.warn("reportExecutionFeedback: skipped team op={} — a member is already "
-									+ "on a different provisioned team in course={}", operationId, courseId);
-							return get(operationId);
-						}
-					}
 					// Same null-means-nobody coercion as IMPORT_STUDENTS: on the feedback path a
 					// missing provisionedLogins must import NOBODY, not everybody.
 					List<String> effectiveLogins = provisionedLogins != null ? provisionedLogins : List.of();
 					teamImportService.executeApproved(projectId, operation, effectiveLogins);
 					operation.markCompleted(result);
 				}
-				// On a mid-loop failure we mark the op FAILED but do NOT roll back:
-				// team members already provisioned earlier in the loop had their OS
-				// group memberships genuinely applied (the client reported them), so
-				// committing that state keeps the DB aligned with disk. A new
-				// IMPORT_TEAMS op handles any remaining members.
+				catch (TeamImportConflictException ex) {
+					// The inner import transaction checked under the course lock and rolled back.
+					operation.markFailed("operation.skipped.memberAlreadyTeamed");
+					log.warn("reportExecutionFeedback: skipped team op={} — member already teamed", operationId);
+				}
+				// The inner transaction rolls back on execution failure; record FAILED here.
+				// Database rollback cannot undo OS changes already applied by the client.
 				catch (RuntimeException ex) {
 					log.error("reportExecutionFeedback: team import execution failed for op={}: {}", operationId, ex.toString());
 					operation.markFailed("Import execution failed: " + ex.getMessage());

@@ -1,6 +1,7 @@
 package cz.fit.tsm.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -62,10 +63,12 @@ class TeamImportFeedbackTest {
     private TeamCsvParser parser;
     private ServerOperationRepository operationRepository;
     private ServerOperationProjectRepository operationProjectRepository;
+    private StudentTeamQuery studentTeamQuery;
     private TeamImportService service;
 
     @BeforeEach
     void setUp() {
+        studentTeamQuery = Mockito.mock(StudentTeamQuery.class);
         projectRepository = Mockito.mock(ProjectRepository.class);
         courseRepository = Mockito.mock(CourseRepository.class);
         userRepository = Mockito.mock(UserRepository.class);
@@ -77,7 +80,7 @@ class TeamImportFeedbackTest {
 
         service = new TeamImportService(projectRepository, courseRepository, parser,
                 operationRepository, operationProjectRepository, userRepository,
-                teamRepository, teamMembershipRepository);
+                teamRepository, teamMembershipRepository, studentTeamQuery);
 
         Project project = new Project(COURSE_ID, "Project A", "TEAM", java.time.Instant.now());
         setIdViaReflection(project, PROJECT_ID);
@@ -86,6 +89,7 @@ class TeamImportFeedbackTest {
 		Course course = new Course(UUID.randomUUID(), "PA1", null, "2026/2027", CourseStatus.SYNCED);
 		setIdViaReflection(course, COURSE_ID);
 		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+        when(courseRepository.lockById(COURSE_ID)).thenReturn(Optional.of(course));
 
         when(teamRepository.save(any(Team.class))).thenAnswer(inv -> {
             Team t = inv.getArgument(0);
@@ -237,6 +241,35 @@ class TeamImportFeedbackTest {
  assertEquals(betaId, captor.getValue().getTeamId());
         assertEquals(ann.getId(), captor.getValue().getStudentId());
         assertEquals(1, response.created());
+    }
+
+    @Test
+    void executeLocksCourseBeforeConflictCheckAndWrites() {
+        student("A001", "ann");
+        ParsedTeamRow row = new ParsedTeamRow(1, "Alpha", "A001");
+        ServerOperation op = teamOp(row);
+        service.executeApproved(PROJECT_ID, op, List.of("ann"));
+        var order = Mockito.inOrder(courseRepository, studentTeamQuery, teamMembershipRepository);
+        order.verify(courseRepository).lockById(COURSE_ID);
+        order.verify(studentTeamQuery).hasProvisionedTeamConflict(COURSE_ID, PROJECT_ID, List.of(row));
+        order.verify(teamMembershipRepository).save(any());
+    }
+
+    @Test
+    void executeConflictThrowsWithoutTouchingMemberships() {
+        ServerOperation op = teamOp(new ParsedTeamRow(1, "Alpha", "A001"));
+        when(studentTeamQuery.hasProvisionedTeamConflict(eq(COURSE_ID), eq(PROJECT_ID), any())).thenReturn(true);
+        assertThrows(TeamImportConflictException.class, () -> service.executeApproved(PROJECT_ID, op, List.of("ann")));
+        Mockito.verifyNoInteractions(teamRepository, teamMembershipRepository);
+    }
+
+    @Test
+    void missingCourseSkipsLockAndGuard() {
+        when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.empty());
+        student("A001", "ann");
+        assertEquals(1, service.executeApproved(PROJECT_ID, teamOp(new ParsedTeamRow(1, "Alpha", "A001")), List.of("ann")).created());
+        verify(courseRepository, never()).lockById(any());
+        Mockito.verifyNoInteractions(studentTeamQuery);
     }
 
 	/**

@@ -37,7 +37,6 @@ import cz.fit.tsm.model.ServerOperationCourse;
 import cz.fit.tsm.model.ServerOperationProject;
 import cz.fit.tsm.model.ServerOperationStatus;
 import cz.fit.tsm.model.ServerOperationType;
-import cz.fit.tsm.model.Project;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
@@ -76,8 +75,6 @@ class ServerOperationFeedbackTest {
 	private FolderProvisioningView folderProvisioningView;
 	private SubmissionScanView submissionScanView;
 	private EnrollmentRepository enrollmentRepository;
-	private StudentTeamQuery studentTeamQuery;
-	private ProjectRepository projectRepository;
 	private ServerOperationService service;
 
 	@BeforeEach
@@ -94,8 +91,6 @@ class ServerOperationFeedbackTest {
 		folderProvisioningView = Mockito.mock(FolderProvisioningView.class);
 		submissionScanView = Mockito.mock(SubmissionScanView.class);
 		enrollmentRepository = Mockito.mock(EnrollmentRepository.class);
-		studentTeamQuery = Mockito.mock(StudentTeamQuery.class);
-		projectRepository = Mockito.mock(ProjectRepository.class);
 
 		service = new ServerOperationService(
 			serverOperationRepository,
@@ -116,9 +111,7 @@ class ServerOperationFeedbackTest {
 				Mockito.mock(StudentEmailService.class),
 				Mockito.mock(CourseArchiveView.class),
 				Mockito.mock(PasswordResetTokenService.class),
-				Mockito.mock(SshRecoveryEmailService.class),
-				studentTeamQuery,
-				projectRepository);
+				Mockito.mock(SshRecoveryEmailService.class));
 	}
 
 	private ServerOperation approvedCreateCourseOp() {
@@ -688,29 +681,23 @@ class ServerOperationFeedbackTest {
 	/**
 	 * Approval-time race: member S is already provisioned on an earlier-approved
 	 * team in the same course, so executing THIS op would double-assign S. The
-	 * guard must reject it — no executeApproved call, op FAILED with the
+	 * import transaction must reject it — op FAILED with the
 	 * memberAlreadyTeamed key.
 	 */
 	@Test
 	void secondApprovalRejectedWhenMemberAlreadyProvisioned() {
 		ServerOperation op = approvedTeamsOpWithMemberS();
-		Course course = new Course(UUID.randomUUID(), "Course", "D", "2024", CourseStatus.APPROVED);
-		setIdViaReflection(course, COURSE_ID);
-		Project project = new Project(COURSE_ID, "P1", "SOLO", java.time.Instant.now());
-		setIdViaReflection(project, PROJECT_ID);
-
 		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
 		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
 		when(serverOperationProjectRepository.findByOperationId(OP_ID))
 				.thenReturn(Optional.of(new ServerOperationProject(OP_ID, PROJECT_ID)));
-		when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(project));
-		// S is already on a provisioned (earlier-approved) team in course C.
-		when(studentTeamQuery.hasProvisionedTeamConflict(eq(COURSE_ID), eq(PROJECT_ID), any())).thenReturn(true);
+		// Conflict checking now belongs to the import transaction.
+		when(teamImportService.executeApproved(eq(PROJECT_ID), eq(op), any()))
+				.thenThrow(new TeamImportConflictException());
 
 		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("s"));
 
-		// Must NOT execute the import — that would double-assign S.
-		verify(teamImportService, never()).executeApproved(any(), any(), any());
+		verify(teamImportService).executeApproved(eq(PROJECT_ID), eq(op), any());
 		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
 		assertEquals("operation.skipped.memberAlreadyTeamed", op.getExecutionResult());
 	}
@@ -722,18 +709,10 @@ class ServerOperationFeedbackTest {
 	@Test
 	void approvalProceedsWhenNoConflict() {
 		ServerOperation op = approvedTeamsOpWithMemberS();
-		Course course = new Course(UUID.randomUUID(), "Course", "D", "2024", CourseStatus.APPROVED);
-		setIdViaReflection(course, COURSE_ID);
-		Project project = new Project(COURSE_ID, "P1", "SOLO", java.time.Instant.now());
-		setIdViaReflection(project, PROJECT_ID);
-
 		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
 		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
 		when(serverOperationProjectRepository.findByOperationId(OP_ID))
 				.thenReturn(Optional.of(new ServerOperationProject(OP_ID, PROJECT_ID)));
-		when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(project));
-		// No one is provisioned yet — no overlap.
-		when(studentTeamQuery.hasProvisionedTeamConflict(eq(COURSE_ID), eq(PROJECT_ID), any())).thenReturn(false);
 
 		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("s"));
 
@@ -742,49 +721,25 @@ class ServerOperationFeedbackTest {
 	}
 
 	/**
-	 * Fall-through (a): the linked project can no longer be resolved, so the
-	 * course is unknown. The guard cannot compute provisioned members, so it is
-	 * skipped and the op executes normally rather than being falsely rejected.
+	 * Any other execution failure rolls back the import transaction and records FAILED
+	 * with the generic prefix, not the memberAlreadyTeamed key.
 	 */
 	@Test
-	void approvalProceedsWhenProjectVanished() {
+	void importExecutionFailureMarksFailedWithMessage() {
 		ServerOperation op = approvedTeamsOpWithMemberS();
 
 		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
 		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
 		when(serverOperationProjectRepository.findByOperationId(OP_ID))
 				.thenReturn(Optional.of(new ServerOperationProject(OP_ID, PROJECT_ID)));
-		// Project row is gone -> course unresolved -> guard skipped.
-		when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.empty());
+		when(teamImportService.executeApproved(eq(PROJECT_ID), eq(op), any()))
+				.thenThrow(new IllegalStateException("boom"));
 
 		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("s"));
 
-		verify(teamImportService).executeApproved(eq(PROJECT_ID), eq(op), any());
-		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
-		verify(studentTeamQuery, never()).hasProvisionedTeamConflict(any(), any(), any());
+		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
+		assertEquals("Import execution failed: boom", op.getExecutionResult());
 	}
 
-	/** The guard must receive the decoded rows, including unresolved admissions.
-	 * Resolution and conflict semantics are exercised in StudentTeamQueryTest. */
-	@Test
-	void feedbackDelegatesDecodedRowsToTeamConflictQuery() {
-		ServerOperation op = approvedTeamsOpWithMemberS();
-		Project project = new Project(COURSE_ID, "P1", "SOLO", java.time.Instant.now());
-		setIdViaReflection(project, PROJECT_ID);
 
-		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
-		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
-		when(serverOperationProjectRepository.findByOperationId(OP_ID))
-				.thenReturn(Optional.of(new ServerOperationProject(OP_ID, PROJECT_ID)));
-		when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(project));
-		// The real query handles admission-number resolution; this tests wiring.
-		when(studentTeamQuery.hasProvisionedTeamConflict(eq(COURSE_ID), eq(PROJECT_ID), any())).thenReturn(false);
-
-		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("s"));
-
-		verify(studentTeamQuery).hasProvisionedTeamConflict(eq(COURSE_ID), eq(PROJECT_ID),
-				argThat(rows -> rows.equals(List.of(new ParsedTeamRow(1, "teamname", "A_S")))));
-		verify(teamImportService).executeApproved(eq(PROJECT_ID), eq(op), any());
-		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
-	}
 }

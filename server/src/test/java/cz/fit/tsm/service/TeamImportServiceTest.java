@@ -54,10 +54,12 @@ class TeamImportServiceTest {
 	private TeamRepository teamRepository;
 	private TeamMembershipRepository teamMembershipRepository;
 	private UserRepository userRepository;
+	private StudentTeamQuery studentTeamQuery;
 	private TeamImportService service;
 
 	@BeforeEach
 	void setUp() {
+		studentTeamQuery = Mockito.mock(StudentTeamQuery.class);
 		projectRepository = Mockito.mock(ProjectRepository.class);
 		courseRepository = Mockito.mock(CourseRepository.class);
 		operationRepository = Mockito.mock(ServerOperationRepository.class);
@@ -74,7 +76,7 @@ class TeamImportServiceTest {
 
 		service = new TeamImportService(projectRepository, courseRepository, new TeamCsvParser(),
 				operationRepository, operationProjectRepository, userRepository,
-				teamRepository, teamMembershipRepository);
+				teamRepository, teamMembershipRepository, studentTeamQuery);
 	}
 
 	private static InputStream csv(String content) {
@@ -102,7 +104,7 @@ class TeamImportServiceTest {
 		verify(operationProjectRepository).save(any(ServerOperationProject.class));
 
 		// No Team/TeamMembership rows are created at upload time.
-		verifyNoInteractions(teamRepository, teamMembershipRepository);
+		verifyNoInteractions(teamRepository, teamMembershipRepository, studentTeamQuery);
 
 		// Preview shows the two valid rows as pending and the missing-field row as an error.
 		assertEquals(0, preview.created());
@@ -121,7 +123,7 @@ class TeamImportServiceTest {
 
 		ResponseStatusException ex = assertThrows404(() -> service.requestImport(PROJECT_ID, TEACHER_ID, csv(file)));
 		assertEquals(404, ex.getStatusCode().value());
-		verifyNoInteractions(teamRepository, teamMembershipRepository);
+		verifyNoInteractions(teamRepository, teamMembershipRepository, studentTeamQuery);
 	}
 
 	@Test
@@ -135,7 +137,7 @@ class TeamImportServiceTest {
 
 		ResponseStatusException ex = assertThrows404(() -> service.requestImport(PROJECT_ID, TEACHER_ID, csv(file)));
 		assertEquals(404, ex.getStatusCode().value());
-		verifyNoInteractions(teamRepository, teamMembershipRepository);
+		verifyNoInteractions(teamRepository, teamMembershipRepository, studentTeamQuery);
 	}
 
 	private static ResponseStatusException assertThrows404(Runnable runnable) {

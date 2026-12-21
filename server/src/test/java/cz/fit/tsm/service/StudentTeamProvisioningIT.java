@@ -1,6 +1,10 @@
 package cz.fit.tsm.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -9,12 +13,21 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.CourseStatus;
@@ -77,6 +90,9 @@ class StudentTeamProvisioningIT {
     @Autowired private ProjectRepository projectRepository;
     @Autowired private ServerOperationRepository serverOperationRepository;
     @Autowired private TeamMembershipRepository teamMembershipRepository;
+ @Autowired private StudentTeamQuery studentTeamQuery;
+ @Autowired private PlatformTransactionManager transactionManager;
+ @Autowired private JdbcTemplate jdbcTemplate;
 
     /**
      * Breaks if executing one student's IMPORT_TEAMS operation removes the
@@ -204,15 +220,14 @@ class StudentTeamProvisioningIT {
  }
 
  @Test
- void memberOfOmittedTeamIsReportedAsConflictNotCreated() {
+ void memberOfOmittedTeamIsRejectedBeforeAnyWrite() {
  Fixture f = fixture();
  seedTeam(f.project(), "Alpha", f.ann());
  seedTeam(f.project(), "Beta", f.bob());
- var result = execute(f, List.of(new ParsedTeamRow(1, "Alpha", f.bob().getAdmissionNumber())),
- List.of(f.bob().getUsername()));
- assertEquals(0, result.created());
- assertEquals(1, result.errors());
- assertEquals("f7.teamImport.row.assignedToOtherTeam", result.rows().getFirst().messageKey());
+ // The locked import guard rejects this move before clearing even the named team.
+ assertThrows(TeamImportConflictException.class, () -> execute(f,
+ List.of(new ParsedTeamRow(1, "Alpha", f.bob().getAdmissionNumber())), List.of(f.bob().getUsername())));
+ assertEquals(Set.of(f.ann().getId()), teamMemberIds(f.project(), "Alpha"));
  assertEquals(Set.of(f.bob().getId()), teamMemberIds(f.project(), "Beta"));
  }
 
@@ -309,9 +324,8 @@ class StudentTeamProvisioningIT {
  User admin = admin();
  UUID annTeam = registerTeam(f, f.ann(), f.bob());
  serverOperationService.approve(annTeam, admin.getId());
- // APPROVED-but-unexecuted reservations are TSM-03. It is currently possible
- // to queue cara's request before ann's feedback; the guard must catch it.
- UUID caraTeam = registerTeam(f, f.cara(), f.bob());
+ // Student reservations block a second student request; teachers still enqueue unchecked.
+ UUID caraTeam = teacherImport(f, csv("Cara team", f.cara(), "Cara team", f.bob()));
  serverOperationService.approve(caraTeam, admin.getId());
  serverOperationService.reportExecutionFeedback(annTeam, true, "ok",
  List.of(f.ann().getUsername(), f.bob().getUsername()));
@@ -350,10 +364,9 @@ class StudentTeamProvisioningIT {
  assertEquals(ServerOperationStatus.COMPLETED, provision(registerTeam(f, f.ann(), f.bob()), admin, f.ann(), f.bob()));
  seedTeam(second, "Beta", f.bob());
 
- UUID attach = studentTeamService.attachToProject(f.ann().getId(), f.project().getCourseId(),
- second.getId(), List.of(f.bob().getId()));
-
- assertEquals(ServerOperationStatus.FAILED, provision(attach, admin, f.ann(), f.bob()));
+ // Bob's reservation on Beta must not be masked by his membership on the owner's team.
+ assertRejected("studentTeam.alreadyTeamed", () -> studentTeamService.attachToProject(f.ann().getId(),
+ f.project().getCourseId(), second.getId(), List.of(f.bob().getId())));
  assertEquals(Set.of(f.bob().getId()), teamMemberIds(second, "Beta"));
  }
 
@@ -403,6 +416,231 @@ class StudentTeamProvisioningIT {
  assertEquals(ServerOperationStatus.COMPLETED, provision(imported, admin, source.ann(), f.bob()));
  assertEquals(Set.of(source.ann().getId()), teamMemberIds(source.project(), "Other team"));
  assertEquals(Set.of(source.ann().getId()), teamMemberIds(f.project(), "Alpha"));
+ }
+
+ // ---- TSM-03: APPROVED reservations and per-course serialization ----
+
+ @Test
+ void approvedTeamStillReservesMembers() {
+ Fixture f = enrolledFixture();
+ serverOperationService.approve(registerTeam(f, f.ann(), f.bob()), admin().getId());
+
+ assertRejected("studentTeam.alreadyTeamed", () -> registerTeam(f, f.cara(), f.bob()));
+ }
+
+ @Test
+ void approvedTeamIsVisibleToMemberAsApproved() {
+ Fixture f = enrolledFixture();
+ serverOperationService.approve(registerTeam(f, f.ann(), f.bob()), admin().getId());
+
+ var view = studentTeamQuery.myTeam(f.bob().getId(), f.project().getCourseId());
+ assertTrue(view.isPresent(), "an approved but unexecuted team must stay visible");
+ assertEquals("APPROVED", view.get().status().name());
+ assertEquals(f.ann().getUsername(), view.get().teamName());
+ }
+
+ @Test
+ void failedFeedbackReleasesApprovedReservation() {
+ Fixture f = enrolledFixture();
+ UUID annTeam = registerTeam(f, f.ann(), f.bob());
+ serverOperationService.approve(annTeam, admin().getId());
+ serverOperationService.reportExecutionFeedback(annTeam, false, "client failed", List.of());
+
+ UUID caraTeam = registerTeam(f, f.cara(), f.bob());
+ assertEquals(ServerOperationStatus.PENDING,
+ serverOperationRepository.findById(caraTeam).orElseThrow().getStatus());
+ }
+
+ @Test
+ void withdrawApprovedTeamIsRefused() {
+ Fixture f = enrolledFixture();
+ UUID annTeam = registerTeam(f, f.ann(), f.bob());
+ serverOperationService.approve(annTeam, admin().getId());
+
+ assertRejected("studentTeam.withdrawApprovedUnsupported",
+ () -> studentTeamService.withdraw(f.ann().getId(), f.project().getCourseId()));
+ assertEquals(ServerOperationStatus.APPROVED,
+ serverOperationRepository.findById(annTeam).orElseThrow().getStatus());
+ }
+
+ /** An approval committed while withdraw waits must win: the approved op survives. */
+ @Test
+ void withdrawRacingApprovalDoesNotDeleteApprovedTeam() throws Exception {
+ Fixture f = enrolledFixture();
+ UUID annTeam = registerTeam(f, f.ann(), f.bob());
+ ExecutorService executor = Executors.newSingleThreadExecutor();
+ try {
+ Future<?> withdraw = inTransaction(() -> {
+ // An admin approval in progress: the op row is updated but not yet committed.
+ jdbcTemplate.update("update server_operations set status = 'APPROVED' where id = ?", annTeam);
+ Future<?> started = executor.submit(
+ () -> studentTeamService.withdraw(f.ann().getId(), f.project().getCourseId()));
+ assertStillBlocked(started);
+ return started;
+ });
+ ExecutionException failure = assertThrows(ExecutionException.class, () -> withdraw.get(30, TimeUnit.SECONDS));
+ assertReason("studentTeam.withdrawApprovedUnsupported", failure.getCause());
+ assertEquals(ServerOperationStatus.APPROVED,
+ serverOperationRepository.findById(annTeam).orElseThrow().getStatus());
+ }
+ finally {
+ executor.shutdownNow();
+ }
+ }
+
+ @Test
+ void requestForProjectInAnotherCourseIsRejected() {
+ Fixture f = enrolledFixture();
+ Fixture other = fixture();
+
+ assertRejected("studentTeam.projectNotInCourse", () -> studentTeamService.registerTeam(
+ f.ann().getId(), f.project().getCourseId(), other.project().getId(), List.of()));
+ }
+
+ /** A team request must wait for the course lock and then see the winner's reservation. */
+ @Test
+ void concurrentRequestWaitsForCourseLockAndIsRejected() throws Exception {
+ Fixture f = enrolledFixture();
+ UUID courseId = f.project().getCourseId();
+ ExecutorService executor = Executors.newSingleThreadExecutor();
+ try {
+ Future<UUID> loser = inTransaction(() -> {
+ lockCourse(courseId);
+ Future<UUID> started = executor.submit(() -> registerTeam(f, f.cara(), f.bob()));
+ assertStillBlocked(started);
+ registerTeam(f, f.ann(), f.bob());
+ return started;
+ });
+
+ ExecutionException failure = assertThrows(ExecutionException.class,
+ () -> loser.get(30, TimeUnit.SECONDS));
+ assertReason("studentTeam.alreadyTeamed", failure.getCause());
+ }
+ finally {
+ executor.shutdownNow();
+ }
+ }
+
+ /** Feedback for a conflicting op must wait for the course lock, then fail its guard. */
+ @Test
+ void concurrentFeedbackWaitsForCourseLockAndFailsConflict() throws Exception {
+ Fixture f = enrolledFixture();
+ User admin = admin();
+ Project second = secondProject(f);
+ Fixture target = new Fixture(f.teacher(), second, f.ann(), f.bob(), f.cara());
+ UUID teacherTeam = teacherImport(target, csv("Alpha", f.cara(), "Alpha", f.bob()));
+ serverOperationService.approve(teacherTeam, admin.getId());
+ ExecutorService executor = Executors.newSingleThreadExecutor();
+ try {
+ Future<?> late = inTransaction(() -> {
+ lockCourse(f.project().getCourseId());
+ Future<?> started = executor.submit(() -> serverOperationService.reportExecutionFeedback(
+ teacherTeam, true, "ok", List.of(f.cara().getUsername(), f.bob().getUsername())));
+ assertStillBlocked(started);
+ // Simulate the winning transaction's membership writes while holding its lock.
+ // Calling feedback here would suspend this transaction (REQUIRES_NEW) and self-block.
+ seedTeam(f.project(), f.ann().getUsername(), f.ann(), f.bob());
+ return started;
+ });
+ late.get(30, TimeUnit.SECONDS);
+ }
+ finally {
+ executor.shutdownNow();
+ }
+
+ ServerOperation rejected = serverOperationRepository.findById(teacherTeam).orElseThrow();
+ assertEquals(ServerOperationStatus.FAILED, rejected.getStatus());
+ assertEquals("operation.skipped.memberAlreadyTeamed", rejected.getExecutionResult());
+ assertEquals(Set.of(), memberIds(second.getId()));
+ }
+
+ private <T> T inTransaction(java.util.concurrent.Callable<T> work) {
+ return new TransactionTemplate(transactionManager).execute(status -> {
+ try {
+ return work.call();
+ }
+ catch (Exception ex) {
+ throw new IllegalStateException(ex);
+ }
+ });
+ }
+
+ /** Holds the course row lock for the current transaction, as a competing request would. */
+ private void lockCourse(UUID courseId) {
+ jdbcTemplate.queryForObject("select id from courses where id = ? for no key update",
+ UUID.class, courseId);
+ }
+
+ private void assertStillBlocked(Future<?> future) throws InterruptedException {
+ long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+ while (System.nanoTime() < until) {
+ assertTrue(!future.isDone(), "competing operation finished before waiting for the course lock");
+ Boolean waiting = jdbcTemplate.queryForObject(
+ // Count only a backend blocked by THIS transaction, not unrelated waiters.
+ "select exists(select 1 from pg_stat_activity where pg_backend_pid() = any(pg_blocking_pids(pid)))",
+ Boolean.class);
+ if (Boolean.TRUE.equals(waiting)) {
+ assertTrue(!future.isDone());
+ return;
+ }
+ Thread.sleep(20);
+ }
+ fail("competing operation never waited for the course lock");
+ }
+
+ @Test
+ void nonOwnerMemberCannotClaimTeammatesForOwnTeam() {
+ Fixture f = enrolledFixture();
+ UUID op = registerTeam(f, f.ann(), f.bob());
+ serverOperationService.approve(op, admin().getId());
+ assertRejected("studentTeam.alreadyTeamed", () -> studentTeamService.editRoster(
+ f.bob().getId(), f.project().getCourseId(), f.project().getId(), List.of(f.cara().getId())));
+ }
+
+ @Test
+ void ownerMayResubmitWhileOwnEditIsInFlight() {
+ Fixture f = enrolledFixture();
+ User admin = admin();
+ assertEquals(ServerOperationStatus.COMPLETED, provision(registerTeam(f, f.ann(), f.bob()), admin, f.ann(), f.bob()));
+ UUID edit = studentTeamService.editRoster(f.ann().getId(), f.project().getCourseId(),
+ f.project().getId(), List.of(f.bob().getId(), f.cara().getId()));
+ serverOperationService.approve(edit, admin.getId());
+ UUID again = studentTeamService.editRoster(f.ann().getId(), f.project().getCourseId(),
+ f.project().getId(), List.of(f.bob().getId(), f.cara().getId()));
+ assertEquals(ServerOperationStatus.PENDING, serverOperationRepository.findById(again).orElseThrow().getStatus());
+ }
+
+ @Test
+ void concurrentEditWaitsForCourseLock() throws Exception {
+ Fixture f = enrolledFixture();
+ UUID courseId = f.project().getCourseId();
+ provision(registerTeam(f, f.ann(), f.bob()), admin(), f.ann(), f.bob());
+ ExecutorService executor = Executors.newSingleThreadExecutor();
+ try {
+ Future<UUID> edit = inTransaction(() -> {
+ lockCourse(courseId);
+ Future<UUID> started = executor.submit(() -> studentTeamService.editRoster(f.ann().getId(),
+ courseId, f.project().getId(), List.of(f.bob().getId(), f.cara().getId())));
+ assertStillBlocked(started);
+ // A different owner's reservation must be seen only after acquiring the lock.
+ registerTeam(f, f.cara());
+ return started;
+ });
+ ExecutionException failure = assertThrows(ExecutionException.class, () -> edit.get(30, TimeUnit.SECONDS));
+ assertReason("studentTeam.alreadyTeamed", failure.getCause());
+ }
+ finally {
+ executor.shutdownNow();
+ }
+ }
+
+ private static void assertRejected(String key, org.junit.jupiter.api.function.Executable action) {
+ assertReason(key, assertThrows(ResponseStatusException.class, action));
+ }
+
+ private static void assertReason(String key, Throwable thrown) {
+ assertInstanceOf(ResponseStatusException.class, thrown);
+ assertEquals(key, ((ResponseStatusException) thrown).getReason());
  }
 
  private User admin() {

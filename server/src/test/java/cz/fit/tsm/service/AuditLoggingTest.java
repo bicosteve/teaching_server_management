@@ -99,9 +99,7 @@ class AuditLoggingTest {
 				studentEmailService,
 				Mockito.mock(CourseArchiveView.class),
 				Mockito.mock(PasswordResetTokenService.class),
-				Mockito.mock(SshRecoveryEmailService.class),
-				Mockito.mock(StudentTeamQuery.class),
-				Mockito.mock(ProjectRepository.class));
+				Mockito.mock(SshRecoveryEmailService.class));
 		when(serverOperationRepository.save(any(ServerOperation.class)))
 				.thenAnswer(inv -> inv.getArgument(0));
 	}

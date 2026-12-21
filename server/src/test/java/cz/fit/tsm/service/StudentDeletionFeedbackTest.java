@@ -96,9 +96,7 @@ class StudentDeletionFeedbackTest {
 				Mockito.mock(StudentEmailService.class),
 				Mockito.mock(CourseArchiveView.class),
 				Mockito.mock(PasswordResetTokenService.class),
-				Mockito.mock(SshRecoveryEmailService.class),
-				Mockito.mock(StudentTeamQuery.class),
-				Mockito.mock(ProjectRepository.class));
+				Mockito.mock(SshRecoveryEmailService.class));
 	}
 
 	private static void setIdViaReflection(Object target, UUID id) {

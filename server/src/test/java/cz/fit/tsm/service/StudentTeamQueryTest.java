@@ -48,6 +48,7 @@ class StudentTeamQueryTest {
 	private static final UUID COURSE_ID = UUID.randomUUID();
 	private static final UUID PROJECT_ID = UUID.randomUUID();
 	private static final UUID OTHER_PROJECT_ID = UUID.randomUUID();
+	private static final List<ServerOperationStatus> IN_FLIGHT = List.of(ServerOperationStatus.PENDING, ServerOperationStatus.APPROVED);
 
 	private ServerOperationRepository serverOperationRepository;
 	private ServerOperationProjectRepository serverOperationProjectRepository;
@@ -109,6 +110,86 @@ class StudentTeamQueryTest {
 	}
 
 	@Test
+	void teamedIncludesApprovedPayloadMembers() {
+		UUID owner = UUID.randomUUID();
+		User member = user(UUID.randomUUID(), "alice", "A1", "Alice", "A");
+		ServerOperation op = pendingOp(owner, payloadFactory.build("owner", List.of("A1")));
+		op.markApproved(UUID.randomUUID());
+		stubInFlight(op);
+		when(userRepository.findByAdmissionNumber("A1")).thenReturn(Optional.of(member));
+		assertEquals(Set.of(member.getId()), query.teamedStudentIds(COURSE_ID));
+	}
+
+	@Test
+	void myTeamShowsApprovedTeamWithApprovedStatus() {
+		UUID owner = UUID.randomUUID();
+		ServerOperation op = pendingOp(owner, payloadFactory.build("owner", List.of("A1")));
+		op.markApproved(UUID.randomUUID());
+		stubInFlight(op);
+		assertEquals("APPROVED", query.myTeam(owner, COURSE_ID).orElseThrow().status().name());
+	}
+
+	@Test
+	void excludingOwnerOmitsOwnersProvisionedTeamAndOwnInFlightOps() {
+		User owner = user(UUID.randomUUID(), "owner", "A0", "Own", "Er");
+		User pendingMember = user(UUID.randomUUID(), "alice", "A1", "Alice", "A");
+		UUID provisionedMember = UUID.randomUUID();
+		ServerOperation op = pendingOp(owner.getId(), payloadFactory.build("owner", List.of("A1")));
+		op.markApproved(UUID.randomUUID());
+		stubInFlight(op);
+		when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+		when(userRepository.findByAdmissionNumber("A1")).thenReturn(Optional.of(pendingMember));
+		stubMemberships(PROJECT_ID, "owner", owner.getId(), provisionedMember);
+		assertEquals(Set.of(pendingMember.getId(), owner.getId(), provisionedMember), query.teamedStudentIds(COURSE_ID));
+		assertEquals(Set.of(), query.teamedStudentIdsExcludingOwner(COURSE_ID, owner.getId()));
+	}
+
+	@Test
+	void excludingOwnerStillCountsMembersReservedByOthers() {
+		User owner = user(UUID.randomUUID(), "owner", "A0", "Own", "Er");
+		User member = user(UUID.randomUUID(), "alice", "A1", "Alice", "A");
+		ServerOperation own = pendingOp(owner.getId(), payloadFactory.build("owner", List.of("A1")));
+		ServerOperation other = pendingOp(UUID.randomUUID(), payloadFactory.build("other", List.of("A1")));
+		stubInFlight(own, other);
+		when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+		when(userRepository.findByAdmissionNumber("A1")).thenReturn(Optional.of(member));
+		assertEquals(Set.of(member.getId()), query.teamedStudentIdsExcludingOwner(COURSE_ID, owner.getId()));
+		stubMembership(PROJECT_ID, member.getId(), "other");
+		assertEquals(Set.of(member.getId()), query.teamedStudentIdsExcludingOwner(COURSE_ID, owner.getId()));
+	}
+
+	/** A team named after the owner exempts nobody unless the owner is actually on it. */
+	@Test
+	void excludingOwnerIgnoresSameNamedTeamWithoutOwner() {
+		User owner = user(UUID.randomUUID(), "owner", "A0", "Own", "Er");
+		UUID member = UUID.randomUUID();
+		when(projectRepository.findByCourseId(COURSE_ID)).thenReturn(List.of(project(PROJECT_ID, COURSE_ID)));
+		when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+		stubMemberships(PROJECT_ID, "owner", member);
+		assertEquals(Set.of(member), query.teamedStudentIdsExcludingOwner(COURSE_ID, owner.getId()));
+	}
+
+	private void stubMemberships(UUID projectId, String teamName, UUID... studentIds) {
+		UUID teamId = UUID.randomUUID();
+		when(teamRepository.findByProjectId(projectId)).thenReturn(List.of(team(teamId, projectId, teamName)));
+		List<TeamMembership> memberships = new java.util.ArrayList<>();
+		for (UUID studentId : studentIds) {
+			memberships.add(new TeamMembership(teamId, studentId, projectId));
+		}
+		when(teamMembershipRepository.findByProjectId(projectId)).thenReturn(memberships);
+	}
+
+	private void stubInFlight(ServerOperation... ops) {
+		when(projectRepository.findByCourseId(COURSE_ID)).thenReturn(List.of(project(PROJECT_ID, COURSE_ID)));
+		when(serverOperationRepository.findByTypeAndStatusInOrderByCreatedAtDesc(ServerOperationType.IMPORT_TEAMS, IN_FLIGHT))
+			.thenReturn(List.of(ops));
+		for (ServerOperation op : ops) {
+			when(serverOperationProjectRepository.findByOperationId(op.getId()))
+				.thenReturn(Optional.of(new ServerOperationProject(op.getId(), PROJECT_ID)));
+		}
+	}
+
+	@Test
 	void teamedIncludesProvisionedMembers() {
 		UUID s1 = UUID.randomUUID();
 		UUID teamId = UUID.randomUUID();
@@ -116,8 +197,8 @@ class StudentTeamQueryTest {
 				.thenReturn(List.of(project(PROJECT_ID, COURSE_ID)));
 		when(teamMembershipRepository.findByProjectId(eq(PROJECT_ID)))
 				.thenReturn(List.of(new TeamMembership(teamId, s1, PROJECT_ID)));
-		when(serverOperationRepository.findByTypeAndStatusOrderByCreatedAtDesc(
-				ServerOperationType.IMPORT_TEAMS, ServerOperationStatus.PENDING)).thenReturn(List.of());
+		when(serverOperationRepository.findByTypeAndStatusInOrderByCreatedAtDesc(
+				ServerOperationType.IMPORT_TEAMS, IN_FLIGHT)).thenReturn(List.of());
 
 		Set<UUID> teamed = query.teamedStudentIds(COURSE_ID);
 
@@ -135,8 +216,8 @@ class StudentTeamQueryTest {
 		when(projectRepository.findByCourseId(eq(COURSE_ID)))
 				.thenReturn(List.of(project(PROJECT_ID, COURSE_ID)));
 		when(teamMembershipRepository.findByProjectId(eq(PROJECT_ID))).thenReturn(List.of());
-		when(serverOperationRepository.findByTypeAndStatusOrderByCreatedAtDesc(
-				ServerOperationType.IMPORT_TEAMS, ServerOperationStatus.PENDING)).thenReturn(List.of(op));
+		when(serverOperationRepository.findByTypeAndStatusInOrderByCreatedAtDesc(
+				ServerOperationType.IMPORT_TEAMS, IN_FLIGHT)).thenReturn(List.of(op));
 		when(serverOperationProjectRepository.findByOperationId(eq(op.getId())))
 				.thenReturn(Optional.of(new ServerOperationProject(op.getId(), PROJECT_ID)));
 		when(userRepository.findByAdmissionNumber(eq("A1"))).thenReturn(Optional.of(pendingUser));
@@ -157,8 +238,8 @@ class StudentTeamQueryTest {
 		when(projectRepository.findByCourseId(eq(COURSE_ID)))
 				.thenReturn(List.of(project(PROJECT_ID, COURSE_ID)));
 		when(teamMembershipRepository.findByProjectId(eq(PROJECT_ID))).thenReturn(List.of());
-		when(serverOperationRepository.findByTypeAndStatusOrderByCreatedAtDesc(
-				ServerOperationType.IMPORT_TEAMS, ServerOperationStatus.PENDING)).thenReturn(List.of(op));
+		when(serverOperationRepository.findByTypeAndStatusInOrderByCreatedAtDesc(
+				ServerOperationType.IMPORT_TEAMS, IN_FLIGHT)).thenReturn(List.of(op));
 		when(serverOperationProjectRepository.findByOperationId(eq(op.getId())))
 				.thenReturn(Optional.of(new ServerOperationProject(op.getId(), OTHER_PROJECT_ID)));
 
@@ -181,8 +262,8 @@ class StudentTeamQueryTest {
 				.thenReturn(List.of(project(PROJECT_ID, COURSE_ID)));
 		when(teamMembershipRepository.findByProjectId(eq(PROJECT_ID)))
 				.thenReturn(List.of(new TeamMembership(teamId, s1, PROJECT_ID)));
-		when(serverOperationRepository.findByTypeAndStatusOrderByCreatedAtDesc(
-				ServerOperationType.IMPORT_TEAMS, ServerOperationStatus.PENDING)).thenReturn(List.of(op));
+		when(serverOperationRepository.findByTypeAndStatusInOrderByCreatedAtDesc(
+				ServerOperationType.IMPORT_TEAMS, IN_FLIGHT)).thenReturn(List.of(op));
 		when(serverOperationProjectRepository.findByOperationId(eq(op.getId())))
 				.thenReturn(Optional.of(new ServerOperationProject(op.getId(), PROJECT_ID)));
 		when(userRepository.findByAdmissionNumber(eq("A3"))).thenReturn(Optional.of(pendingUser));
@@ -206,8 +287,8 @@ class StudentTeamQueryTest {
 				.thenReturn(List.of(project(PROJECT_ID, COURSE_ID)));
 		when(teamRepository.findByProjectId(eq(PROJECT_ID))).thenReturn(List.of());
 		when(teamMembershipRepository.findByProjectId(eq(PROJECT_ID))).thenReturn(List.of());
-		when(serverOperationRepository.findByTypeAndStatusOrderByCreatedAtDesc(
-				ServerOperationType.IMPORT_TEAMS, ServerOperationStatus.PENDING)).thenReturn(List.of(op));
+		when(serverOperationRepository.findByTypeAndStatusInOrderByCreatedAtDesc(
+				ServerOperationType.IMPORT_TEAMS, IN_FLIGHT)).thenReturn(List.of(op));
 		when(serverOperationProjectRepository.findByOperationId(eq(op.getId())))
 				.thenReturn(Optional.of(new ServerOperationProject(op.getId(), PROJECT_ID)));
 		when(userRepository.findByAdmissionNumber(eq("A10"))).thenReturn(Optional.of(ownerUser));
@@ -244,18 +325,18 @@ class StudentTeamQueryTest {
 	}
 
 	@Test
-	void teamedExcludesNonPendingOps() {
-		// A REJECTED/COMPLETED op must not reserve a member. The query only asks for PENDING ops,
-		// so a non-PENDING op is simply never returned by the finder — assert that a member who is
+	void teamedExcludesFinishedOps() {
+		// A REJECTED/COMPLETED op must not reserve a member. The query only asks for PENDING/APPROVED ops,
+		// so a finished op is simply never returned by the finder — assert that a member who is
 		// ONLY on such an op is not counted. (Guards against a future widening of the finder.)
 		UUID owner = UUID.randomUUID();
 		UUID sRejected = UUID.randomUUID();
 		when(projectRepository.findByCourseId(eq(COURSE_ID)))
 				.thenReturn(List.of(project(PROJECT_ID, COURSE_ID)));
 		when(teamMembershipRepository.findByProjectId(eq(PROJECT_ID))).thenReturn(List.of());
-		// The PENDING finder returns nothing (the only op in existence is REJECTED).
-		when(serverOperationRepository.findByTypeAndStatusOrderByCreatedAtDesc(
-				ServerOperationType.IMPORT_TEAMS, ServerOperationStatus.PENDING)).thenReturn(List.of());
+		// The in-flight finder returns nothing (the only op in existence is REJECTED).
+		when(serverOperationRepository.findByTypeAndStatusInOrderByCreatedAtDesc(
+				ServerOperationType.IMPORT_TEAMS, IN_FLIGHT)).thenReturn(List.of());
 
 		Set<UUID> teamed = query.teamedStudentIds(COURSE_ID);
 
@@ -273,8 +354,8 @@ class StudentTeamQueryTest {
 		when(projectRepository.findByCourseId(eq(COURSE_ID)))
 				.thenReturn(List.of(project(PROJECT_ID, COURSE_ID)));
 		when(teamMembershipRepository.findByProjectId(eq(PROJECT_ID))).thenReturn(List.of());
-		when(serverOperationRepository.findByTypeAndStatusOrderByCreatedAtDesc(
-				ServerOperationType.IMPORT_TEAMS, ServerOperationStatus.PENDING)).thenReturn(List.of(op));
+		when(serverOperationRepository.findByTypeAndStatusInOrderByCreatedAtDesc(
+				ServerOperationType.IMPORT_TEAMS, IN_FLIGHT)).thenReturn(List.of(op));
 		when(serverOperationProjectRepository.findByOperationId(eq(op.getId())))
 				.thenReturn(Optional.of(new ServerOperationProject(op.getId(), PROJECT_ID)));
 		when(userRepository.findByAdmissionNumber(eq("A_UNKNOWN"))).thenReturn(Optional.empty());
@@ -315,8 +396,8 @@ class StudentTeamQueryTest {
 				.thenReturn(List.of(project(PROJECT_ID, COURSE_ID)));
 		when(teamRepository.findByProjectId(eq(PROJECT_ID))).thenReturn(List.of());
 		when(teamMembershipRepository.findByProjectId(eq(PROJECT_ID))).thenReturn(List.of());
-		when(serverOperationRepository.findByTypeAndStatusOrderByCreatedAtDesc(
-				ServerOperationType.IMPORT_TEAMS, ServerOperationStatus.PENDING)).thenReturn(List.of());
+		when(serverOperationRepository.findByTypeAndStatusInOrderByCreatedAtDesc(
+				ServerOperationType.IMPORT_TEAMS, IN_FLIGHT)).thenReturn(List.of());
 
 		assertTrue(query.myTeam(s, COURSE_ID).isEmpty());
 	}
