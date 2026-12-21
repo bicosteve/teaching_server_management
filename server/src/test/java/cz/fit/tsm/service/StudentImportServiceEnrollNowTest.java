@@ -345,6 +345,24 @@ class StudentImportServiceEnrollNowTest {
 	}
 
 	@Test
+	void lateRosterReconciliationFailurePropagatesAndStopsImmediateRegistration() {
+		// A failure in legacy roster reconciliation after immediate rows were
+		// processed must propagate (rolling back the registration transaction),
+		// never be converted into a recoverable failed result.
+		when(diffService.diff(any(), any())).thenThrow(new RuntimeException("diff boom"));
+
+		assertThrows(RuntimeException.class,
+				() -> service.enrollNow(COURSE_ID, TEACHER_ID, csv(TWO_STUDENTS)));
+
+		verify(rowImporter).importRowInRegistration(eq(COURSE_ID), argThat(row -> "sam".equals(row.login())));
+		verify(operationRepository, times(1)).save(any(ServerOperation.class));
+		assertTrue(savedOperationsOfType(ServerOperationType.PROVISION_STUDENTS).isEmpty());
+		assertTrue(savedOperationsOfType(ServerOperationType.IMPORT_STUDENTS).stream()
+				.allMatch(op -> op.getStatus() == ServerOperationStatus.PENDING));
+		verifyNoInteractions(emailService, auditService, pendingGuard);
+	}
+
+	@Test
 	void existingPendingProvisioningAttemptDoesNotBlockWebRegistration() {
 		ServerOperation prior = new ServerOperation(ServerOperationType.PROVISION_STUDENTS,
 				StudentProvisioningPayload.encode(UUID.randomUUID(),

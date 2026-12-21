@@ -109,11 +109,16 @@ public class StudentImportService {
 	 * plaintext passwords) and the issued set-password credentials for newly
 	 * created students, which the teacher downloads as links.
 	 */
-	public record ImportExecutionResult(StudentImportResultResponse response, List<IssuedCredential> credentials) {
+	public record ImportExecutionResult(StudentImportResultResponse response, List<IssuedCredential> credentials,
+			String reconciliationError) {
+
+		public ImportExecutionResult(StudentImportResultResponse response, List<IssuedCredential> credentials) {
+			this(response, credentials, null);
+		}
 	}
 
 	private record RowRun(List<StudentImportRowOutcome> rows, List<IssuedCredential> credentials,
-			List<String> successfulLogins) {
+			List<String> successfulLogins, String reconciliationError) {
 	}
 
 	/**
@@ -258,9 +263,11 @@ public class StudentImportService {
 	private ImportExecutionResult executeApprovedInternal(UUID courseId, ServerOperation operation,
 			Collection<String> provisionedLogins) {
 		RowRun run = runImportRows(courseId, operation, provisionedLogins, false);
-		log.info("executeApproved: course={} op={} created={} total={}",
-			courseId, operation.getId(), run.credentials().size(), run.rows().size());
-		return new ImportExecutionResult(StudentImportResultResponse.from(run.rows()), run.credentials());
+		log.info("executeApproved: course={} op={} created={} total={} reconciliationError={}",
+			courseId, operation.getId(), run.credentials().size(), run.rows().size(),
+			run.reconciliationError() != null);
+		return new ImportExecutionResult(StudentImportResultResponse.from(run.rows()), run.credentials(),
+				run.reconciliationError());
 	}
 
 	private RowRun runImportRows(UUID courseId, ServerOperation operation,
@@ -310,82 +317,105 @@ public class StudentImportService {
 			}
 		}
 
-		// Mark removed students for removal (F5): recompute diff live against current roster
-		ParsedStudentCsv decoded = new ParsedStudentCsv(validRows, parseErrors);
-		StudentImportDiff diff = diffService.diff(courseId, decoded);
-		// One timestamp for the whole import so every row withdrawn by THIS re-import
-		// shares a single status_updated_at (consistent audit grouping).
-		java.time.Instant withdrawnAt = java.time.Instant.now();
-		for (String login : diff.removed()) {
-			userRepository.findByUsername(login).ifPresent(u -> {
-				// F17: the student left THIS course's roster. Always WITHDRAW their
-				// enrollment here (keeping the row as history). Only mark the GLOBAL
-				// account for removal when the student is ACTIVE in NO other course —
-				// otherwise their OS account is still needed there, so marking them
-				// (which blocks authentication everywhere) would wrongly lock them out
-				// of the other course. One course letting go never affects the others.
-				enrollmentRepository.findByCourseIdAndStudentId(courseId, u.getId())
-						.ifPresent(enrollment -> {
-							enrollment.withdraw(withdrawnAt);
-							enrollmentRepository.save(enrollment);
-						});
-				if (!enrollmentRepository.existsByStudentIdAndStatusAndCourseIdNot(
-						u.getId(), EnrollmentStatus.ACTIVE, courseId)) {
-					u.markForRemoval();
-					userRepository.save(u);
-				}
-			});
-		}
+		String reconciliationError = null;
+		try {
+			// Mark removed students for removal (F5): recompute diff live against current roster
+			ParsedStudentCsv decoded = new ParsedStudentCsv(validRows, parseErrors);
+			StudentImportDiff diff = diffService.diff(courseId, decoded);
+			// One timestamp for the whole import so every row withdrawn by THIS re-import
+			// shares a single status_updated_at (consistent audit grouping).
+			java.time.Instant withdrawnAt = java.time.Instant.now();
+			for (String login : diff.removed()) {
+				userRepository.findByUsername(login).ifPresent(u -> {
+					// F17: the student left THIS course's roster. Always WITHDRAW their
+					// enrollment here (keeping the row as history). Only mark the GLOBAL
+					// account for removal when the student is ACTIVE in NO other course —
+					// otherwise their OS account is still needed there, so marking them
+					// (which blocks authentication everywhere) would wrongly lock them out
+					// of the other course. One course letting go never affects the others.
+					enrollmentRepository.findByCourseIdAndStudentId(courseId, u.getId())
+							.ifPresent(enrollment -> {
+								enrollment.withdraw(withdrawnAt);
+								enrollmentRepository.save(enrollment);
+							});
+					if (!enrollmentRepository.existsByStudentIdAndStatusAndCourseIdNot(
+							u.getId(), EnrollmentStatus.ACTIVE, courseId)) {
+						u.markForRemoval();
+						userRepository.save(u);
+					}
+				});
+			}
 
-		// Clear the removal mark for students who reappear in this import (F2↔F5):
-		// a previously MARKED_FOR_REMOVAL student present again in the CSV is back,
-		// so restore them to ACTIVE. (Symmetric to the mark loop above; reuses the
-		// same live-recomputed diff.)
-		for (String login : reappearingLogins(diff)) {
-			userRepository.findByUsername(login).ifPresent(u -> {
-				if (u.getStatus() == UserStatus.MARKED_FOR_REMOVAL) {
-					u.activate();
-					userRepository.save(u);
-				}
-			});
+			// Clear the removal mark for students who reappear in this import (F2↔F5):
+			// a previously MARKED_FOR_REMOVAL student present again in the CSV is back,
+			// so restore them to ACTIVE. (Symmetric to the mark loop above; reuses the
+			// same live-recomputed diff.)
+			for (String login : reappearingLogins(diff)) {
+				userRepository.findByUsername(login).ifPresent(u -> {
+					if (u.getStatus() == UserStatus.MARKED_FOR_REMOVAL) {
+						u.activate();
+						userRepository.save(u);
+					}
+				});
+			}
+		}
+		catch (RuntimeException ex) {
+			if (immediate) {
+				// Immediate registration is atomic: propagate and roll back all rows.
+				throw ex;
+			}
+			log.error("executeApproved: legacy roster reconciliation failed after row imports for op={}: {}",
+					operation.getId(), ex.toString());
+			reconciliationError = "Legacy roster reconciliation failed after row imports; inspect host and web state "
+					+ "and recover manually.";
 		}
 
 		rows.sort(Comparator.comparingInt(StudentImportRowOutcome::rowNumber));
-		return new RowRun(List.copyOf(rows), List.copyOf(credentials), List.copyOf(successfulLogins));
+		return new RowRun(List.copyOf(rows), List.copyOf(credentials), List.copyOf(successfulLogins),
+				reconciliationError);
 	}
 
 	/**
-	 * The set-password credentials from the most recent COMPLETED IMPORT_STUDENTS
-	 * operation for a teacher's course, for the credentials download. Empty when
-	 * there is no completed import or it created no new students.
+	 * The set-password credentials from the latest credential-bearing
+	 * {@code IMPORT_STUDENTS} attempt for a teacher's course. A newer failed
+	 * attempt without credentials or an OS-only operation never masks the preceding
+	 * credential batch. Empty when no credential-bearing attempt exists.
 	 */
 	@Transactional(readOnly = true)
 	public List<IssuedCredential> credentialsFor(UUID courseId, UUID teacherId) {
-		courseRepository.findByIdAndTeacherId(courseId, teacherId)
-			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
-
-		return latestCompletedImport(courseId, teacherId)
+		requireOwnedCourse(courseId, teacherId);
+		return latestCredentialImport(courseId, teacherId)
 			.map(ServerOperation::getExecutionResult)
-			.map(IssuedCredentialCodec::decode)
+			.map(StudentImportExecutionResultCodec::credentials)
 			.orElse(List.of());
 	}
 
 	/**
-	 * The id of the teacher's latest COMPLETED student-import operation for this course,
-	 * or empty if none. Used by the F6 send-status window to key its per-recipient log.
+	 * The id of the latest credential-bearing {@code IMPORT_STUDENTS} attempt for a
+	 * teacher's course, or empty if none. Used by the F6 send-status window to key
+	 * its per-recipient log and by the credential download selection.
 	 */
-	public Optional<UUID> latestCompletedImportOperationId(UUID courseId, UUID teacherId) {
-		return latestCompletedImport(courseId, teacherId).map(ServerOperation::getId);
+	@Transactional(readOnly = true)
+	public Optional<UUID> latestCredentialImportOperationId(UUID courseId, UUID teacherId) {
+		requireOwnedCourse(courseId, teacherId);
+		return latestCredentialImport(courseId, teacherId).map(ServerOperation::getId);
 	}
 
-	private Optional<ServerOperation> latestCompletedImport(UUID courseId, UUID teacherId) {
+	private void requireOwnedCourse(UUID courseId, UUID teacherId) {
+		courseRepository.findByIdAndTeacherId(courseId, teacherId)
+			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+	}
+
+	private Optional<ServerOperation> latestCredentialImport(UUID courseId, UUID teacherId) {
 		return operationCourseRepository.findAllByCourseId(courseId).stream()
 			.map(ServerOperationCourse::getOperationId)
 			.map(operationRepository::findById)
 			.flatMap(Optional::stream)
 			.filter(op -> op.getType() == ServerOperationType.IMPORT_STUDENTS)
-			.filter(op -> op.getStatus() == ServerOperationStatus.COMPLETED)
+			.filter(op -> op.getStatus() == ServerOperationStatus.COMPLETED
+					|| op.getStatus() == ServerOperationStatus.FAILED)
 			.filter(op -> teacherId.equals(op.getRequestedBy()))
+			.filter(op -> !StudentImportExecutionResultCodec.credentials(op.getExecutionResult()).isEmpty())
 			.max(Comparator.comparing(op -> op.getExecutedAt() != null
 				? op.getExecutedAt() : op.getCreatedAt()));
 	}

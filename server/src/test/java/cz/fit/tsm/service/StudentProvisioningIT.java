@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -19,6 +20,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -44,6 +46,8 @@ import cz.fit.tsm.model.ServerOperationType;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
+import cz.fit.tsm.service.csv.ParsedStudentCsv;
+import cz.fit.tsm.service.csv.StudentCsvParser;
 import cz.fit.tsm.repository.CourseRepository;
 import cz.fit.tsm.repository.EmailSendLogRepository;
 import cz.fit.tsm.repository.EnrollmentRepository;
@@ -53,13 +57,16 @@ import cz.fit.tsm.repository.UserRepository;
 import cz.fit.tsm.service.StudentProvisioningPayload.Target;
 
 /**
- * Database-backed verification for immediate student registration (PROV-01 Task 4).
+ * Database-backed verification for immediate student registration and legacy
+ * failed-import credential recovery (PROV-01 Tasks 4-5).
  *
  * <p>Proves through real proxies and PostgreSQL that web registration rows,
  * credentials, the completed web operation and the separate queued Linux
  * operation commit or roll back together; that after-commit credential email is
- * not sent on rollback and cannot fail a committed registration; and that an
- * earlier pending provisioning attempt never blocks another web registration.
+ * not sent on rollback and cannot fail a committed registration; legacy failed
+ * feedback preserves credentials and schedules fresh-transaction mail after
+ * commit; and an earlier pending provisioning attempt never blocks another web
+ * registration.
  *
  * <p>Requires a disposable database: both environment guards must be present.
  * Every test creates unique teacher/course/student identities and does not clean
@@ -80,6 +87,8 @@ import cz.fit.tsm.service.StudentProvisioningPayload.Target;
 class StudentProvisioningIT {
 
     @Autowired private StudentImportService studentImportService;
+    @Autowired private ServerOperationService serverOperationService;
+    @Autowired private StudentCsvParser csvParser;
     @Autowired private UserRepository userRepository;
     @Autowired private CourseRepository courseRepository;
     @Autowired private EnrollmentRepository enrollmentRepository;
@@ -137,7 +146,7 @@ class StudentProvisioningIT {
         assertTrue(callbackObservedCommit.get(), "transport callback must observe committed registration data");
         verify(mailSender, times(2)).send(any(SimpleMailMessage.class));
 
-        UUID importId = studentImportService.latestCompletedImportOperationId(
+        UUID importId = studentImportService.latestCredentialImportOperationId(
                 f.course().getId(), f.teacher().getId()).orElseThrow();
         ServerOperation importOperation = serverOperationRepository.findById(importId).orElseThrow();
         assertEquals(ServerOperationStatus.COMPLETED, importOperation.getStatus());
@@ -204,7 +213,7 @@ class StudentProvisioningIT {
         verify(mailSender).send(any(SimpleMailMessage.class));
         assertTrue(userRepository.findByUsername(login).isPresent(), "committed user must survive mail failure");
         assertEquals(1, count("select count(*) from enrollments where course_id = ?", f.course().getId()));
-        UUID importId = studentImportService.latestCompletedImportOperationId(
+        UUID importId = studentImportService.latestCredentialImportOperationId(
                 f.course().getId(), f.teacher().getId()).orElseThrow();
         assertEquals(ServerOperationStatus.COMPLETED,
                 serverOperationRepository.findById(importId).orElseThrow().getStatus());
@@ -247,6 +256,86 @@ class StudentProvisioningIT {
                 + "join server_operation_courses loc on loc.operation_id = o.id "
                 + "where loc.course_id = ? and o.type = 'IMPORT_STUDENTS' and o.status = 'COMPLETED'",
                 f.course().getId()));
+    }
+
+    @Test
+    void legacyFeedbackStoresFailedCredentialEnvelopeAndDeliversAfterCommitWithoutMasking() {
+        Fixture f = fixture();
+        String login = "it-legacy-" + f.run();
+        String email = login + "@students.tsm.test";
+        String body = "first_name,last_name,admission_number,school_email,since_when\n"
+                + "Legacy,Student,IT-L-" + f.run() + "," + email + ",2024\n"
+                + "Missing,Field,,bad-" + f.run() + "@students.tsm.test,2024\n";
+        ParsedStudentCsv parsed = csvParser.parse(
+                new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(1, parsed.validRows().size());
+        assertEquals(1, parsed.errors().size());
+
+        ServerOperation pending = serverOperationRepository.save(new ServerOperation(
+                ServerOperationType.IMPORT_STUDENTS, StudentImportPayload.encode(parsed),
+                ServerOperationStatus.PENDING, f.teacher().getId()));
+        User admin = userRepository.save(new User("IT", "Admin", "it-admin-" + f.run() + "@tsm.test",
+                "not-used", UserRole.ADMIN, "it-admin-" + f.run(), UserStatus.ACTIVE));
+        pending.markApproved(admin.getId());
+        ServerOperation legacyOp = serverOperationRepository.save(pending);
+        UUID legacyOpId = legacyOp.getId();
+        serverOperationCourseRepository.save(new ServerOperationCourse(legacyOpId, f.course().getId()));
+
+        AtomicBoolean callbackObservedCommit = new AtomicBoolean(false);
+        doAnswer(inv -> {
+            assertEquals(1, count("select count(*) from users where email = ?", email));
+            assertEquals(1, count("select count(*) from enrollments where course_id = ?", f.course().getId()));
+            assertEquals(1, count("select count(*) from password_reset_tokens t "
+                    + "join users u on u.id = t.user_id where u.email = ?", email));
+            String stored = jdbcTemplate.queryForObject(
+                    "select execution_result from server_operations where id = ?", String.class, legacyOpId);
+            assertNotNull(stored);
+            assertEquals(1, count("select count(*) from server_operations where id = ? and status = 'FAILED'",
+                    legacyOpId));
+            List<IssuedCredential> decoded = StudentImportExecutionResultCodec.credentials(stored);
+            assertEquals(1, decoded.size());
+            assertEquals(login, decoded.getFirst().login());
+            assertTrue(decoded.getFirst().setPasswordUrl().contains("/set-password?token="));
+            callbackObservedCommit.set(true);
+            return null;
+        }).when(mailSender).send(any(SimpleMailMessage.class));
+
+        // Full valid-row confirmation exercises legacy import; the parse error makes
+        // the stored outcome FAILED while the issued credential stays recoverable.
+        serverOperationService.reportExecutionFeedback(legacyOpId, true, "ok", List.of(login));
+
+        assertTrue(callbackObservedCommit.get(), "fresh email transaction must observe the committed FAILED outcome");
+        verify(mailSender, times(1)).send(any(SimpleMailMessage.class));
+        verify(auditService, never()).record(any(), anyString());
+        ServerOperation storedOp = serverOperationRepository.findById(legacyOpId).orElseThrow();
+        assertEquals(ServerOperationStatus.FAILED, storedOp.getStatus());
+        assertEquals(1, StudentImportExecutionResultCodec.credentials(storedOp.getExecutionResult()).size());
+        List<EmailSendLog> logs = emailSendLogRepository.findByOperationIdOrderBySentAtAsc(legacyOpId);
+        assertEquals(1, logs.size());
+        assertEquals("SENT", logs.getFirst().getStatus());
+        assertEquals(login, logs.getFirst().getLogin());
+
+        // Newer failed attempts without credentials and unrelated OS-only work must
+        // not mask the credential-bearing failed legacy batch.
+        ServerOperation newerNoCreds = serverOperationRepository.save(new ServerOperation(
+                ServerOperationType.IMPORT_STUDENTS, Map.of(), ServerOperationStatus.PENDING,
+                f.teacher().getId()));
+        newerNoCreds.markFailed("Import execution failed: boom");
+        newerNoCreds = serverOperationRepository.save(newerNoCreds);
+        serverOperationCourseRepository.save(new ServerOperationCourse(newerNoCreds.getId(), f.course().getId()));
+        ServerOperation osOnly = serverOperationRepository.save(new ServerOperation(
+                ServerOperationType.PROVISION_STUDENTS, Map.of("kind", "student_provisioning", "version", 1),
+                ServerOperationStatus.COMPLETED, f.teacher().getId()));
+        serverOperationCourseRepository.save(new ServerOperationCourse(osOnly.getId(), f.course().getId()));
+
+        assertEquals(legacyOpId, studentImportService.latestCredentialImportOperationId(
+                f.course().getId(), f.teacher().getId()).orElseThrow());
+        List<IssuedCredential> downloadable = studentImportService.credentialsFor(
+                f.course().getId(), f.teacher().getId());
+        assertEquals(1, downloadable.size());
+        assertEquals(login, downloadable.getFirst().login());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () ->
+                studentImportService.latestCredentialImportOperationId(f.course().getId(), UUID.randomUUID()));
     }
 
     private Fixture fixture() {

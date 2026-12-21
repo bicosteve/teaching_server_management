@@ -1,5 +1,6 @@
 package cz.fit.tsm.service;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -40,6 +41,8 @@ import cz.fit.tsm.repository.ServerOperationProjectRepository;
 import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.ServerOperationTeamRepository;
 import cz.fit.tsm.repository.UserRepository;
+import cz.fit.tsm.service.csv.ParsedStudentRow;
+import cz.fit.tsm.validation.StudentLogin;
 
 @Service
 public class ServerOperationService {
@@ -205,7 +208,18 @@ public class ServerOperationService {
 					updated.getType());
 			return get(operationId);
 		}
-		assertApproved(operation);
+		boolean legacyImport = operation.getType() == ServerOperationType.IMPORT_STUDENTS;
+		if (legacyImport) {
+			String lockedStatus = serverOperationRepository.lockStatusById(operationId)
+					.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Operation not found"));
+			if (!ServerOperationStatus.APPROVED.name().equals(lockedStatus)) {
+				throw new ResponseStatusException(HttpStatus.CONFLICT,
+						"Only approved operations can receive execution feedback");
+			}
+		}
+		else {
+			assertApproved(operation);
+		}
 		String result = blankToNull(executionResult);
 		// F12 feedback-time read-only guard (Review Focus #3): a mutating op that was
 		// approved just BEFORE its course was archived must not be applied to the now-
@@ -220,31 +234,42 @@ public class ServerOperationService {
 		}
 		if (success) {
 			if (operation.getType() == ServerOperationType.IMPORT_STUDENTS) {
+				LegacyConfirmation confirmation = validateLegacyImportConfirmation(operation, provisionedLogins);
+				if (!confirmation.valid()) {
+					operation.markFailed(confirmation.recoveryText());
+					serverOperationRepository.save(operation);
+					log.warn("reportExecutionFeedback: incomplete legacy import confirmation op={}", operationId);
+					return get(operationId);
+				}
+				StudentImportService.ImportExecutionResult importResult = null;
 				try {
 					Course course = linkedCourse(operationId);
 					if (course == null) {
 						throw new IllegalStateException("IMPORT_STUDENTS operation " + operationId + " has no linked course");
 					}
 					UUID courseId = course.getId();
-					// On the feedback path a missing provisionedLogins must import NOBODY, not everybody —
-			// null-means-all is reserved for the no-filter overload. Coerce to empty so the filter always runs.
-			List<String> effectiveLogins = provisionedLogins != null ? provisionedLogins : List.of();
-			var importResult = studentImportService.executeApproved(courseId, operation, effectiveLogins);
-					operation.markCompleted(IssuedCredentialCodec.encode(importResult.credentials()));
-					// F6: best-effort email each new student their set-password link. Runs after
-					// markCompleted and is itself fully best-effort (every recipient wrapped in its
-					// own try/catch inside the service), so no mail failure can roll back the import.
-					studentEmailService.sendCredentialEmails(operation.getId(), importResult.credentials());
+					importResult = studentImportService.executeApproved(courseId, operation,
+							confirmation.expectedLogins());
+					boolean webRowsFailed = importResult.reconciliationError() != null
+							|| (importResult.response() != null && importResult.response().errors() > 0);
+					if (webRowsFailed) {
+						operation.markFailed(StudentImportExecutionResultCodec.encode(importResult));
+					}
+					else {
+						operation.markCompleted(IssuedCredentialCodec.encode(importResult.credentials()));
+					}
 				}
-				// On a mid-loop failure we mark the op FAILED but do NOT roll back:
-				// students already created/updated earlier in the loop had their OS
-				// accounts genuinely provisioned (the client reported them), so
-				// committing their imported state keeps the DB aligned with disk. A new
-				// IMPORT_STUDENTS op handles any remaining students.
+				// Legacy row changes commit independently; a failure records FAILED
+				// without rolling back rows already applied or failing the course.
+				// OS-only recovery is the only recovery path; never replay CSV data.
 				catch (RuntimeException ex) {
 					log.error("reportExecutionFeedback: import execution failed for op={}: {}", operationId, ex.toString());
 					operation.markFailed("Import execution failed: " + ex.getMessage());
-					syncLinkedCourseStatus(operationId, CourseStatus.FAILED);
+				}
+				if (importResult != null) {
+					// Schedule newly issued credentials once, only if this feedback commits.
+					studentEmailService.sendCredentialEmailsAfterCommit(operation.getId(),
+							importResult.credentials());
 				}
 			}
 			else if (operation.getType() == ServerOperationType.IMPORT_TEAMS) {
@@ -424,6 +449,9 @@ public class ServerOperationService {
 			// so no course-status sync. The watcher re-reports on the next tick.
 			operation.markFailed(result);
 		}
+		else if (operation.getType() == ServerOperationType.IMPORT_STUDENTS) {
+			operation.markFailed(legacyRecoveryMessage(operation, provisionedLogins));
+		}
 		else {
 			operation.markFailed(result);
 			syncLinkedCourseStatus(operationId, CourseStatus.FAILED);
@@ -579,6 +607,98 @@ public class ServerOperationService {
 			course.markFailed();
 		}
 		courseRepository.save(course);
+	}
+
+	private record LegacyConfirmation(boolean valid, List<String> expectedLogins, String recoveryText) {
+	}
+
+	private LegacyConfirmation validateLegacyImportConfirmation(ServerOperation operation,
+			List<String> suppliedLogins) {
+		Optional<List<String>> expectedOpt = legacyExpectedLogins(operation);
+		if (expectedOpt.isEmpty()) {
+			return new LegacyConfirmation(false, List.of(),
+					legacyRecoveryText(List.of(), Set.of(), "invalid_configuration"));
+		}
+		List<String> expected = expectedOpt.get();
+		Set<String> expectedSet = new HashSet<>(expected);
+		Set<String> seen = new HashSet<>();
+		boolean invalid = suppliedLogins == null;
+		if (suppliedLogins != null) {
+			for (String login : suppliedLogins) {
+				if (login == null || !expectedSet.contains(login) || !seen.add(login)) {
+					invalid = true;
+				}
+			}
+		}
+		Set<String> recognized = new HashSet<>();
+		if (suppliedLogins != null) {
+			for (String login : suppliedLogins) {
+				if (login != null && expectedSet.contains(login)) {
+					recognized.add(login);
+				}
+			}
+		}
+		boolean exact = !invalid && suppliedLogins != null && seen.size() == expected.size();
+		if (!exact) {
+			String reason = invalid ? "invalid_confirmation" : "incomplete_confirmation";
+			return new LegacyConfirmation(false, List.of(), legacyRecoveryText(expected, recognized, reason));
+		}
+		return new LegacyConfirmation(true, expected, null);
+	}
+
+	private String legacyRecoveryMessage(ServerOperation operation, List<String> suppliedLogins) {
+		Optional<List<String>> expectedOpt = legacyExpectedLogins(operation);
+		if (expectedOpt.isEmpty()) {
+			return legacyRecoveryText(List.of(), Set.of(), "invalid_configuration");
+		}
+		List<String> expected = expectedOpt.get();
+		Set<String> expectedSet = new HashSet<>(expected);
+		Set<String> recognized = new HashSet<>();
+		if (suppliedLogins != null) {
+			for (String login : suppliedLogins) {
+				if (login != null && expectedSet.contains(login)) {
+					recognized.add(login);
+				}
+			}
+		}
+		return legacyRecoveryText(expected, recognized, "reported_failure");
+	}
+
+	private static Optional<List<String>> legacyExpectedLogins(ServerOperation operation) {
+		try {
+			List<ParsedStudentRow> rows = StudentImportPayload.decodeRows(operation.getPayload());
+			if (rows == null || rows.isEmpty()) {
+				return Optional.empty();
+			}
+			List<String> expected = new ArrayList<>();
+			Set<String> unique = new HashSet<>();
+			for (ParsedStudentRow row : rows) {
+				if (row == null || !StudentLogin.matches(row.login()) || !unique.add(row.login())) {
+					return Optional.empty();
+				}
+				expected.add(row.login());
+			}
+			return Optional.of(List.copyOf(expected));
+		}
+		catch (RuntimeException ex) {
+			return Optional.empty();
+		}
+	}
+
+	private static String legacyRecoveryText(List<String> expected, Set<String> recognized, String reason) {
+		List<String> confirmed = expected.stream().filter(recognized::contains).toList();
+		List<String> unconfirmed = expected.stream().filter(login -> !recognized.contains(login)).toList();
+		StringBuilder text = new StringBuilder("Legacy student provisioning did not complete (")
+				.append(reason).append(").");
+		if (!confirmed.isEmpty()) {
+			text.append(" Confirmed successes: ").append(String.join(", ", confirmed)).append(".");
+		}
+		if (!unconfirmed.isEmpty()) {
+			text.append(" Unconfirmed logins: ").append(String.join(", ", unconfirmed)).append(".");
+		}
+		text.append(" Recovery required: inspect partial host changes, register the intended current roster in the web app, ")
+				.append("then approve/run separate Linux student provisioning; do not replay a partial CSV import.");
+		return text.toString();
 	}
 
 	private static String blankToNull(String value) {

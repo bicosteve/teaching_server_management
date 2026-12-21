@@ -1,11 +1,15 @@
 package cz.fit.tsm.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -75,6 +79,7 @@ class ServerOperationFeedbackTest {
 	private FolderProvisioningView folderProvisioningView;
 	private SubmissionScanView submissionScanView;
 	private EnrollmentRepository enrollmentRepository;
+	private StudentEmailService studentEmailService;
 	private ServerOperationService service;
 
 	@BeforeEach
@@ -91,6 +96,7 @@ class ServerOperationFeedbackTest {
 		folderProvisioningView = Mockito.mock(FolderProvisioningView.class);
 		submissionScanView = Mockito.mock(SubmissionScanView.class);
 		enrollmentRepository = Mockito.mock(EnrollmentRepository.class);
+		studentEmailService = Mockito.mock(StudentEmailService.class);
 
 		service = new ServerOperationService(
 			serverOperationRepository,
@@ -108,7 +114,7 @@ class ServerOperationFeedbackTest {
 			null,
 			null,
 			Mockito.mock(AuditService.class),
-				Mockito.mock(StudentEmailService.class),
+			studentEmailService,
 				Mockito.mock(CourseArchiveView.class),
 				Mockito.mock(PasswordResetTokenService.class),
 				Mockito.mock(SshRecoveryEmailService.class),
@@ -164,13 +170,12 @@ class ServerOperationFeedbackTest {
 	// ─── Task 4: Import-specific feedback tests ───
 
 	/**
-	 * (a) Only provisioned logins get imported. The client says it provisioned
-	 * "a" but not "b"; the server must call executeApproved with that filter,
-	 * and the executionResult must contain credentials for "a" only.
+	 * Full requested confirmation triggers the importer exactly once with the
+	 * expected login set; a clean result stays COMPLETED with compatible line-format
+	 * credentials.
 	 */
 	@Test
-	void feedbackSuccess_createsUsersOnlyForProvisionedLogins() {
-		// Given: approved IMPORT_STUDENTS op with rows for "a" and "b"
+	void feedbackSuccess_fullConfirmationExecutesOnceAndStoresCompatibleCredentials() {
 		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
 			new ParsedStudentRow(1, "Alice", "A", "A001", "a@x.com", "a", "2024"),
 			new ParsedStudentRow(2, "Bob", "B", "A002", "b@x.com", "b", "2024")),
@@ -186,44 +191,42 @@ class ServerOperationFeedbackTest {
 		setIdViaReflection(course, COURSE_ID);
 
 		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.lockStatusById(OP_ID)).thenReturn(Optional.of("APPROVED"));
 		when(serverOperationCourseRepository.findByOperationId(OP_ID))
 			.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
 		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
 		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
 
-		// Stub the import to return credentials for "a" only (matching provisioned set)
 		IssuedCredential credA = new IssuedCredential("a", "http://localhost/set?a");
+		IssuedCredential credB = new IssuedCredential("b", "http://localhost/set?b");
 		StudentImportService.ImportExecutionResult importResult =
 			new StudentImportService.ImportExecutionResult(
-				new StudentImportResultResponse(1, 0, 0, 0, 0, List.of(
-					new StudentImportRowOutcome(1, ImportOutcome.CREATED, "ok", "a")), null),
-				List.of(credA));
-		when(studentImportService.executeApproved(eq(COURSE_ID), any(ServerOperation.class),
-			argThat((Collection<String> c) -> c != null && c.contains("a") && !c.contains("b"))))
+				new StudentImportResultResponse(2, 0, 0, 0, 0, List.of(
+					new StudentImportRowOutcome(1, ImportOutcome.CREATED, "ok", "a"),
+					new StudentImportRowOutcome(2, ImportOutcome.CREATED, "ok", "b")), null),
+				List.of(credA, credB));
+		when(studentImportService.executeApproved(eq(COURSE_ID), eq(op), any()))
 			.thenReturn(importResult);
 
-		// When: client reports it only provisioned "a"
-		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a"));
+		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a", "b"));
 
-		// Then: executeApproved was called with the filtered provisioned logins
-		verify(studentImportService).executeApproved(eq(COURSE_ID), eq(op),
-			argThat((Collection<String> c) -> c.contains("a") && !c.contains("b")));
-
-		// Op is COMPLETED
+		verify(studentImportService, times(1)).executeApproved(eq(COURSE_ID), eq(op),
+			argThat((Collection<String> c) -> c != null && c.size() == 2
+					&& c.contains("a") && c.contains("b")));
 		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
-
-		// executionResult encodes credentials for "a" only
 		List<IssuedCredential> decoded = IssuedCredentialCodec.decode(op.getExecutionResult());
-		assertEquals(1, decoded.size());
-		assertEquals("a", decoded.get(0).login());
+		assertEquals(2, decoded.size());
+		verify(studentEmailService).sendCredentialEmailsAfterCommit(OP_ID, List.of(credA, credB));
+		verify(studentEmailService, never()).sendCredentialEmails(any(), any());
 	}
 
+
 	/**
-	 * (b) A per-row ERROR outcome (not a thrown exception) still results in a
-	 * COMPLETED operation — the endpoint must not 500 or mark FAILED.
+	 * A per-row ERROR after full OS confirmation must FAIL the legacy operation,
+	 * not report it fully completed, and must not fail the course.
 	 */
 	@Test
-	void feedbackSuccess_perRowErrorStillCompletes() {
+	void feedbackSuccess_webRowErrorMarksLegacyOperationFailed() {
 		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
 			new ParsedStudentRow(1, "Alice", "A", "A001", "a@x.com", "a", "2024"),
 			new ParsedStudentRow(2, "Bob", "B", "A002", "b@x.com", "b", "2024")),
@@ -239,12 +242,12 @@ class ServerOperationFeedbackTest {
 		setIdViaReflection(course, COURSE_ID);
 
 		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.lockStatusById(OP_ID)).thenReturn(Optional.of("APPROVED"));
 		when(serverOperationCourseRepository.findByOperationId(OP_ID))
 			.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
 		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
 		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
 
-		// Stub: row "a" errored (ImportOutcome.ERROR), row "b" was created
 		StudentImportService.ImportExecutionResult importResult =
 			new StudentImportService.ImportExecutionResult(
 				new StudentImportResultResponse(1, 0, 0, 0, 1, List.of(
@@ -253,61 +256,67 @@ class ServerOperationFeedbackTest {
 				List.of(new IssuedCredential("b", "http://localhost/set?b")));
 		when(studentImportService.executeApproved(any(), any(), any())).thenReturn(importResult);
 
-		// When
 		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a", "b"));
 
-		// Then: op is COMPLETED (not FAILED), no exception propagated
-		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
+		assertNotNull(op.getExecutionResult());
+		assertEquals(List.of(new IssuedCredential("b", "http://localhost/set?b")),
+				StudentImportExecutionResultCodec.credentials(op.getExecutionResult()));
+		verify(studentEmailService).sendCredentialEmailsAfterCommit(OP_ID, importResult.credentials());
+		verify(studentEmailService, never()).sendCredentialEmails(any(), any());
+		verify(courseRepository, never()).save(any(Course.class));
+		assertEquals(CourseStatus.APPROVED, course.getStatus());
 	}
 
+
 	/**
-	 * (b-1) Null provisionedLogins on the success feedback path must mean "import
-	 * nobody", never "import all". The no-filter (null-means-all) overload is
-	 * reserved for the 2-arg test-only callers.
+	 * Null confirmation means incomplete feedback: fail closed without importing
+	 * any partial or full CSV roster reconciliation.
 	 */
 	@Test
-	void feedbackSuccess_nullProvisionedLogins_importsNobody() {
-		// Given: approved IMPORT_STUDENTS op with rows for "a" and "b"
-		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
-			new ParsedStudentRow(1, "Alice", "A", "A001", "a@x.com", "a", "2024"),
-			new ParsedStudentRow(2, "Bob", "B", "A002", "b@x.com", "b", "2024")),
-			List.of());
-		Map<String, Object> payload = StudentImportPayload.encode(parsed);
+	void feedbackSuccess_nullProvisionedLogins_marksFailedWithoutImport() {
+		ServerOperation op = approvedImportOp();
+		stubLinkedCourse(op);
 
-		ServerOperation op = new ServerOperation(
-			ServerOperationType.IMPORT_STUDENTS, payload,
-			ServerOperationStatus.APPROVED, UUID.randomUUID());
-		setIdViaReflection(op, OP_ID);
+		service.reportExecutionFeedback(OP_ID, true, "ok", null);
 
-		Course course = new Course(UUID.randomUUID(), "Course", "D", "2024", CourseStatus.APPROVED);
-		setIdViaReflection(course, COURSE_ID);
-
-		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
-		when(serverOperationCourseRepository.findByOperationId(OP_ID))
-				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
-		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
-		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
-
-		// Stub with any() — current code passes null; after the fix, executeApproved
-		// will be called with an empty list, so match any() for the stub.
-		when(studentImportService.executeApproved(any(), any(), any()))
-				.thenReturn(new StudentImportService.ImportExecutionResult(
-						new StudentImportResultResponse(0, 0, 0, 0, 0, List.of(), null),
-						List.of()));
-
-		// When: client reports success but sends no provisionedLogins (null)
-		service.reportExecutionFeedback(OP_ID, true, null, null);
-
-		// Then: executeApproved was called with an EMPTY (non-null) collection, not null
-		verify(studentImportService).executeApproved(eq(COURSE_ID), eq(op),
-				argThat((Collection<String> c) -> c != null && c.isEmpty()));
-
-		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
+		verify(studentImportService, never()).executeApproved(any(), any(), any());
+		assertTrue(op.getExecutionResult().contains("Recovery required"));
+		verify(courseRepository, never()).save(any(Course.class));
 	}
 
+	@Test
+	void feedbackSuccess_partialConfirmation_marksFailedPreservesSuccessAndDoesNotImport() {
+		assertIncompleteMarksFailed(true, List.of("a"), "a", "b");
+	}
+
+	@Test
+	void feedbackSuccess_emptyConfirmation_marksFailedWithoutImport() {
+		assertIncompleteMarksFailed(true, List.of(), null, "b");
+	}
+
+	@Test
+	void feedbackSuccess_extraForeignConfirmation_marksFailedWithoutLeakingExtraOrImporting() {
+		ServerOperation op = assertIncompleteMarksFailed(true, List.of("a", "b", "foreign"), "a", "b");
+		assertFalse(op.getExecutionResult().contains("foreign"));
+	}
+
+	@Test
+	void feedbackSuccess_duplicateConfirmation_marksFailedWithoutImport() {
+		assertIncompleteMarksFailed(true, List.of("a", "a", "b"), "a", "b");
+	}
+
+	@Test
+	void feedbackFailure_explicitFalse_marksFailedPreservesSuppliedSuccessesAndDoesNotImport() {
+		ServerOperation op = assertIncompleteMarksFailed(false, List.of("a", "b"), "a", "b");
+		assertTrue(op.getExecutionResult().contains("Recovery required"));
+	}
+
+
 	/**
-	 * (c) Failure feedback must NOT trigger any import — no users, no
-	 * executeApproved call, and the op is marked FAILED.
+	 * Failure feedback must NOT trigger any import — no users, no executeApproved
+	 * call, explicit recovery text, and the linked course is untouched.
 	 */
 	@Test
 	void feedbackFailure_marksFailed_noUsers() {
@@ -315,22 +324,22 @@ class ServerOperationFeedbackTest {
 			ServerOperationType.IMPORT_STUDENTS, Map.of(),
 			ServerOperationStatus.APPROVED, UUID.randomUUID());
 		setIdViaReflection(op, OP_ID);
+		stubLinkedCourse(op);
 
 		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
 		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
 
-		// When: failure feedback
 		service.reportExecutionFeedback(OP_ID, false, "useradd failed", null);
 
-		// Then: op FAILED, no import
 		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
+		assertTrue(op.getExecutionResult().contains("Recovery required"));
 		verify(studentImportService, never()).executeApproved(any(), any(), any());
+		verify(courseRepository, never()).save(any(Course.class));
+		verify(studentEmailService, never()).sendCredentialEmails(any(), any());
+		verify(studentEmailService, never()).sendCredentialEmailsAfterCommit(any(), any());
 	}
 
-	/**
-	 * (d) A PENDING (not-approved) IMPORT_STUDENTS op must be rejected with
-	 * 409 CONFLICT — the existing assertApproved guard must still fire.
-	 */
+
 	@Test
 	void feedbackOnNonApprovedImport_rejected() {
 		ServerOperation op = new ServerOperation(
@@ -339,14 +348,92 @@ class ServerOperationFeedbackTest {
 		setIdViaReflection(op, OP_ID);
 
 		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.lockStatusById(OP_ID)).thenReturn(Optional.of("PENDING"));
 
-		// When
 		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
 			() -> service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a")));
 
-		// Then: 409 CONFLICT
 		assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
 		verify(studentImportService, never()).executeApproved(any(), any(), any());
+		verify(serverOperationCourseRepository, never()).findByOperationId(any());
+	}
+
+
+	@Test
+	void feedbackTerminalLockedOperationIsRejectedWithoutSecondImportOrEmail() {
+		ServerOperation op = approvedImportOp();
+		stubLinkedCourse(op);
+		when(serverOperationRepository.lockStatusById(OP_ID)).thenReturn(Optional.of("COMPLETED"));
+
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+			() -> service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a", "b")));
+
+		assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+		assertEquals(ServerOperationStatus.APPROVED, op.getStatus(), "stale entity must not overwrite terminal row");
+		verify(studentImportService, never()).executeApproved(any(), any(), any());
+		verify(studentEmailService, never()).sendCredentialEmailsAfterCommit(any(), any());
+		verify(studentEmailService, never()).sendCredentialEmails(any(), any());
+		verify(serverOperationRepository, never()).save(any(ServerOperation.class));
+	}
+
+	@Test
+	void repeatedTerminalFeedbackSchedulesNoSecondEmailOrStatusOverwrite() {
+		ServerOperation op = approvedImportOp();
+		stubLinkedCourse(op);
+		IssuedCredential cred = new IssuedCredential("a", "http://localhost/set?a");
+		StudentImportService.ImportExecutionResult result = new StudentImportService.ImportExecutionResult(
+			new StudentImportResultResponse(2, 0, 0, 0, 0, List.of(
+				new StudentImportRowOutcome(1, ImportOutcome.CREATED, "ok", "a"),
+				new StudentImportRowOutcome(2, ImportOutcome.CREATED, "ok", "b")), null),
+			List.of(cred));
+		when(studentImportService.executeApproved(eq(COURSE_ID), eq(op), any())).thenReturn(result);
+		when(serverOperationRepository.lockStatusById(OP_ID))
+			.thenReturn(Optional.of("APPROVED"), Optional.of("COMPLETED"));
+
+		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a", "b"));
+		ResponseStatusException second = assertThrows(ResponseStatusException.class,
+				() -> service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a", "b")));
+
+		assertEquals(HttpStatus.CONFLICT, second.getStatusCode());
+		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+		verify(studentImportService, times(1)).executeApproved(any(), any(), any());
+		verify(studentEmailService, times(1)).sendCredentialEmailsAfterCommit(OP_ID, List.of(cred));
+		verify(serverOperationRepository, times(1)).save(op);
+	}
+
+	@Test
+	void feedbackLocksLegacyOperationBeforeValidationAndImport() {
+		ServerOperation op = approvedImportOp();
+		stubLinkedCourse(op);
+		StudentImportService.ImportExecutionResult result = new StudentImportService.ImportExecutionResult(
+			new StudentImportResultResponse(2, 0, 0, 0, 0, List.of(
+				new StudentImportRowOutcome(1, ImportOutcome.CREATED, "ok", "a"),
+				new StudentImportRowOutcome(2, ImportOutcome.CREATED, "ok", "b")), null),
+			List.of());
+		when(studentImportService.executeApproved(eq(COURSE_ID), eq(op), any())).thenReturn(result);
+
+		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a", "b"));
+
+		org.mockito.InOrder ordered = Mockito.inOrder(serverOperationRepository, studentImportService);
+		ordered.verify(serverOperationRepository).lockStatusById(OP_ID);
+		ordered.verify(studentImportService).executeApproved(eq(COURSE_ID), eq(op), any());
+	}
+
+	@Test
+	void feedbackSuccess_emptyConfiguredPayload_marksFailedWithoutImport() {
+		ServerOperation op = new ServerOperation(
+			ServerOperationType.IMPORT_STUDENTS,
+			StudentImportPayload.encode(new ParsedStudentCsv(List.of(), List.of())),
+			ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+		stubLinkedCourse(op);
+
+		service.reportExecutionFeedback(OP_ID, true, "ok", List.of());
+
+		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
+		assertTrue(op.getExecutionResult().contains("Recovery required"));
+		verify(studentImportService, never()).executeApproved(any(), any(), any());
+		verify(courseRepository, never()).save(any(Course.class));
 	}
 
 	/**
@@ -753,5 +840,48 @@ class ServerOperationFeedbackTest {
 		assertEquals("Import execution failed: boom", op.getExecutionResult());
 	}
 
+
+	private ServerOperation approvedImportOp() {
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+			new ParsedStudentRow(1, "Alice", "A", "A001", "a@x.com", "a", "2024"),
+			new ParsedStudentRow(2, "Bob", "B", "A002", "b@x.com", "b", "2024")),
+			List.of());
+		ServerOperation op = new ServerOperation(
+			ServerOperationType.IMPORT_STUDENTS, StudentImportPayload.encode(parsed),
+			ServerOperationStatus.APPROVED, UUID.randomUUID());
+		setIdViaReflection(op, OP_ID);
+		return op;
+	}
+
+	private void stubLinkedCourse(ServerOperation op) {
+		Course course = new Course(UUID.randomUUID(), "Course", "D", "2024", CourseStatus.APPROVED);
+		setIdViaReflection(course, COURSE_ID);
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.lockStatusById(OP_ID)).thenReturn(Optional.of("APPROVED"));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+			.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+	}
+
+	private ServerOperation assertIncompleteMarksFailed(boolean success, List<String> supplied,
+			String expectedSuccess, String expectedUnconfirmed) {
+		ServerOperation op = approvedImportOp();
+		stubLinkedCourse(op);
+		service.reportExecutionFeedback(OP_ID, success, "client summary", supplied);
+		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
+		verify(studentImportService, never()).executeApproved(any(), any(), any());
+		assertTrue(op.getExecutionResult().contains("Recovery required"));
+		if (expectedSuccess != null) {
+			assertTrue(op.getExecutionResult().contains(expectedSuccess));
+		}
+		if (expectedUnconfirmed != null) {
+			assertTrue(op.getExecutionResult().contains(expectedUnconfirmed));
+		}
+		verify(courseRepository, never()).save(any(Course.class));
+		verify(studentEmailService, never()).sendCredentialEmails(any(), any());
+		verify(studentEmailService, never()).sendCredentialEmailsAfterCommit(any(), any());
+		return op;
+	}
 
 }

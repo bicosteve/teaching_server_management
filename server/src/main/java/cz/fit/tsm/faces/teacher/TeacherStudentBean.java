@@ -354,7 +354,7 @@ public class TeacherStudentBean implements Serializable {
 		if (user == null || course == null) {
 			return List.of();
 		}
-		return studentImportService.latestCompletedImportOperationId(course.id(), user.id())
+		return studentImportService.latestCredentialImportOperationId(course.id(), user.id())
 				.map(opId -> emailSendLogRepository.findByOperationIdOrderBySentAtAsc(opId).stream()
 						.map(r -> new EmailSendLogView(r.getEmail(), r.getStatus(), r.getError()))
 						.toList())
