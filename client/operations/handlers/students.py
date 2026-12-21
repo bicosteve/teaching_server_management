@@ -1,4 +1,4 @@
-"""Handler for IMPORT_STUDENTS server operations — per-student OS provisioning."""
+"""Handlers for IMPORT_STUDENTS, PROVISION_STUDENTS and DELETE_STUDENTS operations."""
 
 from __future__ import annotations
 
@@ -25,6 +25,128 @@ from operations.shell import (
 )
 
 
+def _validate_student_entries(students: Any, *, allow_empty: bool) -> None:
+    if not isinstance(students, list):
+        raise ValueError("provisioning.students must be a list")
+    if not students and not allow_empty:
+        raise ValueError("provisioning.students must be a non-empty list")
+
+    seen: set[str] = set()
+    for idx, student in enumerate(students):
+        if not isinstance(student, dict):
+            raise ValueError(f"Student at index {idx} is not a dict")
+        login = student.get("login")
+        if not isinstance(login, str) or not STUDENT_LOGIN_PATTERN.fullmatch(login):
+            raise ValueError(
+                f"Student at index {idx} has an invalid login: {login!r}"
+            )
+        if login in seen:
+            raise ValueError(f"Duplicate student login: {login!r}")
+        seen.add(login)
+
+
+def _require_course_group(provisioning: dict[str, Any]) -> str:
+    group = course_group_name(provisioning["name"], provisioning["academic_year"])
+    # Hard-fail if course group doesn't exist yet.
+    group_check = run_command(
+        [GETENT, "group", group], timeout=GROUP_LOOKUP_TIMEOUT
+    )
+    if group_check.returncode != 0:
+        raise RuntimeError(
+            f"Course group {group} not provisioned yet — "
+            f"approve/run course creation first"
+        )
+    return group
+
+
+def _provision_accounts(
+    group: str, students: list[dict[str, Any]], sudo_password: str
+) -> tuple[list[str], list[dict[str, str]]]:
+    provisioned_logins: list[str] = []
+    failed: list[dict[str, str]] = []
+
+    for student in students:
+        login = student["login"]
+
+        # Check if OS user already exists (idempotent).
+        try:
+            passwd_check = run_command(
+                [GETENT, "passwd", login], timeout=GROUP_LOOKUP_TIMEOUT
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            failed.append({"login": login, "error": f"getent passwd lookup failed: {exc}"})
+            continue
+
+        if passwd_check.returncode == 0:
+            user_exists = True
+        elif passwd_check.returncode == 2:
+            user_exists = False
+        else:
+            err_detail = (
+                (passwd_check.stderr or passwd_check.stdout or "").strip()
+                or f"exit {passwd_check.returncode}"
+            )
+            failed.append({"login": login, "error": f"getent passwd failed ({err_detail})"})
+            continue
+
+        if not user_exists:
+            try:
+                run_sudo(
+                    [USERADD, "-M", "-s", "/usr/sbin/nologin", login],
+                    sudo_password,
+                )
+            except SudoAuthenticationError:
+                raise
+            except (ShellCommandError, subprocess.TimeoutExpired, OSError) as exc:
+                failed.append({"login": login, "error": str(exc)})
+                continue
+
+        # Add to course group (always, even for existing users).
+        try:
+            run_sudo(
+                [USERMOD, "-aG", group, login],
+                sudo_password,
+            )
+        except SudoAuthenticationError:
+            raise
+        except (ShellCommandError, subprocess.TimeoutExpired, OSError) as exc:
+            failed.append({"login": login, "error": str(exc)})
+            continue
+
+        provisioned_logins.append(login)
+
+    return provisioned_logins, failed
+
+
+def _student_provisioning_result(
+    operation: str,
+    total: int,
+    provisioned_logins: list[str],
+    failed: list[dict[str, str]],
+    *,
+    message: str | None = None,
+) -> dict[str, Any]:
+    for failure in failed:
+        failure["error"] = str(failure.get("error", ""))[:300]
+    success = not failed
+    summary = message or (
+        f"{operation} provisioned {len(provisioned_logins)}/{total} students"
+        + (
+            f"; {len(failed)} failed — inspect partial OS changes before retry"
+            if failed
+            else ""
+        )
+    )
+    return {
+        "action": operation,
+        "operation": operation,
+        "success": success,
+        "provisioned_logins": provisioned_logins,
+        "failed": failed,
+        "message": summary,
+    }
+
+
 class StudentImportHandler(OperationHandler):
     """Provision OS accounts for imported students in an IMPORT_STUDENTS operation."""
 
@@ -36,18 +158,7 @@ class StudentImportHandler(OperationHandler):
         name = require_str(provisioning, "name")
         require_str(provisioning, "academic_year")
 
-        students = provisioning.get("students")
-        if not isinstance(students, list) or not students:
-            raise ValueError("provisioning.students must be a non-empty list")
-
-        for idx, student in enumerate(students):
-            if not isinstance(student, dict):
-                raise ValueError(f"Student at index {idx} is not a dict")
-            login = student.get("login")
-            if not isinstance(login, str) or not STUDENT_LOGIN_PATTERN.fullmatch(login):
-                raise ValueError(
-                    f"Student at index {idx} has an invalid login: {login!r}"
-                )
+        _validate_student_entries(provisioning.get("students"), allow_empty=False)
 
         # Also validates name/year through course_group_name derivation.
         course_group_name(name, provisioning["academic_year"])
@@ -56,85 +167,88 @@ class StudentImportHandler(OperationHandler):
         self, params: dict[str, Any], *, sudo_password: str
     ) -> dict:
         provisioning = params["provisioning"]
-        group = course_group_name(
-            provisioning["name"], provisioning["academic_year"]
+        group = _require_course_group(provisioning)
+        students: list[dict[str, Any]] = provisioning["students"]
+        provisioned_logins, failed = _provision_accounts(
+            group, students, sudo_password
+        )
+        return _student_provisioning_result(
+            "IMPORT_STUDENTS", len(students), provisioned_logins, failed
         )
 
-        # Hard-fail if course group doesn't exist yet.
-        group_check = run_command(
-            [GETENT, "group", group], timeout=GROUP_LOOKUP_TIMEOUT
-        )
-        if group_check.returncode != 0:
-            raise RuntimeError(
-                f"Course group {group} not provisioned yet — "
-                f"approve/run course creation first"
+
+class StudentProvisioningHandler(OperationHandler):
+    """Provision OS accounts for the fixed eligible targets of PROVISION_STUDENTS."""
+
+    def validate(self, params: dict[str, Any]) -> None:
+        provisioning = params.get("provisioning")
+        if not isinstance(provisioning, dict):
+            raise ValueError("Missing or invalid provisioning block")
+
+        name = require_str(provisioning, "name")
+        require_str(provisioning, "academic_year")
+        course_group_name(name, provisioning["academic_year"])
+
+        if "no_work" not in provisioning or not isinstance(provisioning["no_work"], bool):
+            raise ValueError("provisioning.no_work must be a boolean")
+        no_work = provisioning["no_work"]
+
+        blocked_reason = provisioning.get("blocked_reason")
+        if "blocked_reason" in provisioning and (
+            not isinstance(blocked_reason, str) or not blocked_reason.strip()
+        ):
+            raise ValueError("provisioning.blocked_reason must be a non-empty string")
+
+        students = provisioning.get("students")
+        _validate_student_entries(students, allow_empty=True)
+
+        if blocked_reason is not None:
+            if students or no_work is not False:
+                raise ValueError(
+                    "Blocked student provisioning must have empty students and no_work false"
+                )
+        elif not students:
+            if no_work is not True:
+                raise ValueError("Empty student provisioning requires no_work=true")
+        elif no_work is not False:
+            raise ValueError(
+                "Student provisioning with students requires no_work=false"
             )
 
+    def execute(
+        self, params: dict[str, Any], *, sudo_password: str
+    ) -> dict:
+        # Re-validate at execute time (belt-and-suspenders).
+        self.validate(params)
+        provisioning = params["provisioning"]
+        blocked_reason = provisioning.get("blocked_reason")
+        if blocked_reason is not None:
+            return {
+                "action": "PROVISION_STUDENTS",
+                "operation": "PROVISION_STUDENTS",
+                "success": False,
+                "provisioned_logins": [],
+                "failed": [],
+                "message": f"PROVISION_STUDENTS blocked: {blocked_reason}",
+            }
+
         students: list[dict[str, Any]] = provisioning["students"]
-        provisioned_logins: list[str] = []
-        failed: list[dict[str, str]] = []
+        if not students:
+            return _student_provisioning_result(
+                "PROVISION_STUDENTS",
+                0,
+                [],
+                [],
+                message="PROVISION_STUDENTS no eligible students to provision",
+            )
 
-        for student in students:
-            login = student["login"]
-
-            # Check if OS user already exists (idempotent).
-            try:
-                passwd_check = run_command(
-                    [GETENT, "passwd", login], timeout=GROUP_LOOKUP_TIMEOUT
-                )
-            except (subprocess.TimeoutExpired, OSError) as exc:
-                failed.append({"login": login, "error": f"getent passwd lookup failed: {exc}"})
-                continue
-
-            if passwd_check.returncode == 0:
-                user_exists = True
-            elif passwd_check.returncode == 2:
-                user_exists = False
-            else:
-                err_detail = (passwd_check.stderr or passwd_check.stdout or "").strip() or f"exit {passwd_check.returncode}"
-                failed.append({"login": login, "error": f"getent passwd failed ({err_detail})"})
-                continue
-
-            if not user_exists:
-                try:
-                    run_sudo(
-                        [USERADD, "-M", "-s", "/usr/sbin/nologin", login],
-                        sudo_password,
-                    )
-                except SudoAuthenticationError:
-                    raise
-                except (ShellCommandError, subprocess.TimeoutExpired, OSError) as exc:
-                    failed.append({"login": login, "error": str(exc)})
-                    continue
-
-            # Add to course group (always, even for existing users).
-            try:
-                run_sudo(
-                    [USERMOD, "-aG", group, login],
-                    sudo_password,
-                )
-            except SudoAuthenticationError:
-                raise
-            except (ShellCommandError, subprocess.TimeoutExpired, OSError) as exc:
-                failed.append({"login": login, "error": str(exc)})
-                continue
-
-            provisioned_logins.append(login)
-
-        total = len(students)
-        ok = len(provisioned_logins)
-        for failure in failed:
-            failure["error"] = failure["error"][:300]
-        success = not failed
-        return {
-            "action": "IMPORT_STUDENTS",
-            "operation": "IMPORT_STUDENTS",
-            "success": success,
-            "provisioned_logins": provisioned_logins,
-            "failed": failed,
-            "message": (f"IMPORT_STUDENTS provisioned {ok}/{total} students"
-                        + (f"; {len(failed)} failed — inspect partial OS changes before retry" if failed else "")),
-        }
+        group = _require_course_group(provisioning)
+        provisioned_logins, failed = _provision_accounts(
+            group, students, sudo_password
+        )
+        return _student_provisioning_result(
+            "PROVISION_STUDENTS", len(students), provisioned_logins, failed
+        )
 
 
 class StudentDeleteHandler(OperationHandler):

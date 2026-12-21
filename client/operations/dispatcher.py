@@ -17,7 +17,11 @@ from operations.handlers.firewall import FirewallRulesHandler
 from operations.handlers.groups import LinuxGroupManager
 from operations.handlers.provisioning import ProvisionFoldersHandler
 from operations.handlers.scanning import SubmissionScanHandler
-from operations.handlers.students import StudentDeleteHandler, StudentImportHandler
+from operations.handlers.students import (
+	StudentDeleteHandler,
+	StudentImportHandler,
+	StudentProvisioningHandler,
+)
 from operations.handlers.teams import TeamImportHandler
 
 
@@ -35,6 +39,7 @@ class OperationDispatcher:
 			"UPDATE_COURSE": UpdateCourseHandler(groups, files),
 			"DELETE_COURSE": DeleteCourseHandler(groups, files),
 			"IMPORT_STUDENTS": StudentImportHandler(),
+			"PROVISION_STUDENTS": StudentProvisioningHandler(),
 			"DELETE_STUDENTS": StudentDeleteHandler(),
 			"IMPORT_TEAMS": TeamImportHandler(),
 			"PROVISION_FOLDERS": ProvisionFoldersHandler(),

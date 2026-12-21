@@ -205,3 +205,199 @@ def test_failure_details_are_bounded(import_handler, import_params):
         result = import_handler.execute(import_params, sudo_password='pw')
     assert all(len(item['error']) <= 300 for item in result['failed'])
     assert 'failed' in result['message'].lower()
+
+
+# ── Task 2/3: separate OS-only PROVISION_STUDENTS client handler ──────────
+
+
+def _provision_params(
+    students: list[dict] | None = None,
+    *,
+    no_work: object = False,
+    blocked_reason: object = None,
+    name: str = "Intro to Python",
+    academic_year: str = "2025-2026",
+) -> dict:
+    provisioning: dict = {
+        "name": name,
+        "academic_year": academic_year,
+        "students": [] if students is None else students,
+        "no_work": no_work,
+    }
+    if blocked_reason is not None:
+        provisioning["blocked_reason"] = blocked_reason
+    return {"provisioning": provisioning}
+
+
+def _provision_operation(params: dict) -> dict:
+    return {"id": "op-prov", "type": "PROVISION_STUDENTS", "payload": params}
+
+
+def _run_via_dispatcher(operation: dict, *, run_command=None, run_sudo=None) -> dict:
+    from operations.dispatcher import OperationDispatcher
+
+    dispatcher = OperationDispatcher()
+    if run_command is not None and run_sudo is not None:
+        with (
+            patch("operations.handlers.students.run_command", side_effect=run_command),
+            patch("operations.handlers.students.run_sudo", side_effect=run_sudo),
+        ):
+            return dispatcher.execute(operation, sudo_password="pw")
+    return dispatcher.execute(operation, sudo_password="pw")
+
+
+def _command_fake(passwd_by_login: dict[str, int], *, group_rc: int = 0):
+    def fake(cmd: list[str], timeout: int = 10) -> Mock:
+        if cmd[1] == "group":
+            return Mock(returncode=group_rc, stdout="", stderr="")
+        login = cmd[2]
+        return Mock(returncode=passwd_by_login.get(login, 2), stdout="", stderr="")
+
+    return fake
+
+
+def test_dispatcher_routes_provision_students_success() -> None:
+    params = _provision_params([{"login": "student_a"}])
+    result = _run_via_dispatcher(
+        _provision_operation(params),
+        run_command=_command_fake({"student_a": 2}),
+        run_sudo=Mock(return_value=None),
+    )
+
+    assert result["action"] == "PROVISION_STUDENTS"
+    assert result["operation"] == "PROVISION_STUDENTS"
+    assert result["success"] is True
+    assert result["provisioned_logins"] == ["student_a"]
+    assert result["failed"] == []
+
+
+def test_provision_students_zero_and_partial_failures_report_false() -> None:
+    params = _provision_params(
+        [{"login": "student_a"}, {"login": "student_b"}]
+    )
+
+    def partial_sudo(cmd: list[str], sudo_password: str) -> None:
+        if cmd[-1] == "student_b":
+            raise ShellCommandError(cmd, 1, stderr="usermod failed")
+
+    partial = _run_via_dispatcher(
+        _provision_operation(params),
+        run_command=_command_fake({"student_a": 2, "student_b": 2}),
+        run_sudo=partial_sudo,
+    )
+    assert partial["success"] is False
+    assert partial["provisioned_logins"] == ["student_a"]
+    assert partial["failed"][0]["login"] == "student_b"
+
+    zero = _run_via_dispatcher(
+        _provision_operation(_provision_params([{"login": "student_a"}])),
+        run_command=_command_fake({"student_a": 2}),
+        run_sudo=Mock(side_effect=ShellCommandError(["useradd"], 1, stderr="useradd failed")),
+    )
+    assert zero["success"] is False
+    assert zero["provisioned_logins"] == []
+    assert zero["failed"][0]["login"] == "student_a"
+
+
+def test_valid_no_work_provision_students_runs_no_commands() -> None:
+    params = _provision_params([], no_work=True)
+    with (
+        patch("operations.handlers.students.run_command") as mock_cmd,
+        patch("operations.handlers.students.run_sudo") as mock_sudo,
+    ):
+        result = _run_via_dispatcher(_provision_operation(params))
+
+    assert result["success"] is True
+    assert result["provisioned_logins"] == []
+    assert result["failed"] == []
+    assert "no eligible" in result["message"].lower() or "0/0" in result["message"]
+    mock_cmd.assert_not_called()
+    mock_sudo.assert_not_called()
+
+
+def test_blocked_provision_students_fails_without_commands() -> None:
+    params = _provision_params([], no_work=False, blocked_reason="course_archived")
+    with (
+        patch("operations.handlers.students.run_command") as mock_cmd,
+        patch("operations.handlers.students.run_sudo") as mock_sudo,
+    ):
+        result = _run_via_dispatcher(_provision_operation(params))
+
+    assert result["success"] is False
+    assert result["provisioned_logins"] == []
+    assert "course_archived" in result["message"]
+    mock_cmd.assert_not_called()
+    mock_sudo.assert_not_called()
+
+
+def test_provision_students_rejects_malformed_configuration_without_commands() -> None:
+    valid_student = {"login": "student_a"}
+    malformed = [
+        {"provisioning": {"name": "Intro to Python", "academic_year": "2025-2026", "no_work": False}},
+        _provision_params([], no_work=False),
+        _provision_params([], no_work="true"),
+        _provision_params([], no_work=1),
+        _provision_params([valid_student], no_work=True),
+        _provision_params([valid_student], no_work="false"),
+        _provision_params([valid_student, valid_student], no_work=False),
+        _provision_params([{"login": "Bad Login"}], no_work=False),
+        _provision_params([{"first_name": "No Login"}], no_work=False),
+        _provision_params([], no_work=False, blocked_reason=""),
+        _provision_params([valid_student], no_work=False, blocked_reason="course_archived"),
+        _provision_params([], no_work=True, blocked_reason="course_archived"),
+        _provision_params([], no_work=False, blocked_reason=123),
+    ]
+    for params in malformed:
+        with (
+            patch("operations.handlers.students.run_command") as mock_cmd,
+            patch("operations.handlers.students.run_sudo") as mock_sudo,
+        ):
+            with pytest.raises(ValueError) as exc_info:
+                _run_via_dispatcher(_provision_operation(params))
+        assert "Unsupported operation" not in str(exc_info.value)
+        mock_cmd.assert_not_called()
+        mock_sudo.assert_not_called()
+
+
+def test_retry_after_useradd_success_and_usermod_failure_reuses_account() -> None:
+    from operations.handlers.groups import course_group_name
+
+    group = course_group_name("Intro to Python", "2025-2026")
+    params = _provision_params([{"login": "student_a"}])
+    first_sudo = Mock(
+        side_effect=[None, ShellCommandError(["usermod"], 1, stderr="usermod failed")]
+    )
+
+    first = _run_via_dispatcher(
+        _provision_operation(params),
+        run_command=_command_fake({"student_a": 2}),
+        run_sudo=first_sudo,
+    )
+    assert first["success"] is False
+    assert first["provisioned_logins"] == []
+    assert [c.args[0][0].rsplit("/", 1)[-1] for c in first_sudo.call_args_list] == ["useradd", "usermod"]
+
+    second_sudo = Mock(return_value=None)
+    second = _run_via_dispatcher(
+        _provision_operation(params),
+        run_command=_command_fake({"student_a": 0}),
+        run_sudo=second_sudo,
+    )
+    assert second["success"] is True
+    assert second["provisioned_logins"] == ["student_a"]
+    assert second_sudo.call_count == 1
+    called = second_sudo.call_args.args[0]
+    assert called[1:] == ["-aG", group, "student_a"]
+    assert called[0].endswith("usermod")
+    assert "useradd" not in called[0]
+    assert "userdel" not in called[0]
+
+
+def test_provision_students_missing_course_group_fails_closed() -> None:
+    params = _provision_params([{"login": "student_a"}])
+    with pytest.raises(RuntimeError, match="Course group"):
+        _run_via_dispatcher(
+            _provision_operation(params),
+            run_command=_command_fake({"student_a": 2}, group_rc=1),
+            run_sudo=Mock(return_value=None),
+        )

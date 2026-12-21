@@ -88,11 +88,11 @@ Commands below assume this external runner exists. Its `suite` mode runs default
 
 **Interfaces:** Add `StudentProvisioningHandler` using the shared provisioning logic from Task 1; its result identifies `PROVISION_STUDENTS`. Register it under that exact dispatcher key. New variant accepts explicitly empty `students` only when `no_work is True` and no `blocked_reason` exists. Legacy `StudentImportHandler` keeps nonempty-list validation.
 
-- [ ] **Step 1 — Write regressions:** real dispatcher routes new operation; success/partial/zero results have correct operation label; valid no-work calls neither `getent` nor `sudo`; missing `students`, duplicate logins, truthy-string `no_work`, blocked course and malformed entries fail closed. Retry after useradd success/usermod failure reuses the account and never deletes it or changes unrelated groups/password/shell.
-- [ ] **Step 2 — Run RED:** `/tmp/opencode/tsm05-venv/bin/python -m pytest -q tests/test_dispatcher.py tests/test_student_provisioning_flow.py`; confirm unsupported-operation/validation assertions fail as expected.
-- [ ] **Step 3 — Implement:** reuse shared command path; validate again before execution; blocked block is an explicit failed result without privileged commands, not a successful skip. Handle duplicate/malformed requests before mutation. Keep sudo authentication local-only.
-- [ ] **Step 4 — Run GREEN:** full client suite; retain tests for timeout and getent failure with prior confirmations and add authentication failure after earlier success (no false feedback; documented manual inspection required).
-- [ ] **Step 5 — Self-review and commit:** `feat: execute separate student provisioning work in client (PROV-01)`.
+- [x] **Step 1 — Write regressions:** real dispatcher routes new operation; success/partial/zero results have correct operation label; valid no-work calls neither `getent` nor `sudo`; missing `students`, duplicate logins, truthy-string `no_work`, blocked course and malformed entries fail closed. Retry after useradd success/usermod failure reuses the account and never deletes it or changes unrelated groups/password/shell.
+- [x] **Step 2 — Run RED:** `/tmp/opencode/tsm05-venv/bin/python -m pytest -q tests/test_dispatcher.py tests/test_student_provisioning_flow.py`; confirm unsupported-operation/validation assertions fail as expected.
+- [x] **Step 3 — Implement:** reuse shared command path; validate again before execution; blocked block is an explicit failed result without privileged commands, not a successful skip. Handle duplicate/malformed requests before mutation. Keep sudo authentication local-only.
+- [x] **Step 4 — Run GREEN:** full client suite; retain tests for timeout and getent failure with prior confirmations and add authentication failure after earlier success (no false feedback; documented manual inspection required).
+- [x] **Step 5 — Self-review and commit:** `feat: execute separate student provisioning work in client (PROV-01)`.
 
 ### Task 4: Make immediate registration atomic and enqueue OS work
 
