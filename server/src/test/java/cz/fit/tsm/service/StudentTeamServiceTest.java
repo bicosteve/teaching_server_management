@@ -23,6 +23,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.web.server.ResponseStatusException;
 
+import cz.fit.tsm.model.Course;
+import cz.fit.tsm.model.CourseStatus;
 import cz.fit.tsm.model.Enrollment;
 import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.ServerOperation;
@@ -34,6 +36,7 @@ import cz.fit.tsm.model.Project;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserRole;
 import cz.fit.tsm.model.UserStatus;
+import cz.fit.tsm.repository.CourseRepository;
 import cz.fit.tsm.repository.EnrollmentRepository;
 import cz.fit.tsm.repository.ProjectRepository;
 import cz.fit.tsm.repository.ServerOperationProjectRepository;
@@ -53,6 +56,7 @@ class StudentTeamServiceTest {
 	private static final UUID PROJECT_ID = UUID.randomUUID();
 	private static final UUID SAVED_OP_ID = UUID.randomUUID();
 
+	private CourseRepository courseRepository;
 	private UserRepository userRepository;
 	private EnrollmentRepository enrollmentRepository;
 	private StudentTeamQuery studentTeamQuery;
@@ -66,6 +70,9 @@ class StudentTeamServiceTest {
 
 	@BeforeEach
 	void setUp() {
+		courseRepository = Mockito.mock(CourseRepository.class);
+		when(courseRepository.lockById(any())).thenReturn(Optional.of(new Course(
+			UUID.randomUUID(), "C", null, "2026", CourseStatus.SYNCED)));
 		userRepository = Mockito.mock(UserRepository.class);
 		enrollmentRepository = Mockito.mock(EnrollmentRepository.class);
 		studentTeamQuery = Mockito.mock(StudentTeamQuery.class);
@@ -75,7 +82,7 @@ class StudentTeamServiceTest {
 		serverOperationService = Mockito.mock(ServerOperationService.class);
 		service = new StudentTeamService(userRepository, enrollmentRepository, studentTeamQuery,
 				payloadFactory, serverOperationRepository, serverOperationProjectRepository,
-				projectRepository, serverOperationService);
+				projectRepository, serverOperationService, courseRepository);
 
 		// Default: the owner has no existing team in the course, so the deadline-collision
 		// check is a no-op. Individual tests override myTeam to exercise the collision rule.
@@ -420,29 +427,52 @@ class StudentTeamServiceTest {
 	}
 
 	@Test
-	void allowsAttachWhenTargetDeadlineUnresolvable() {
-		// If the target project's deadline can't be resolved (unknown project), there is nothing to
-		// compare, so the guard treats it as no collision and the attach is allowed.
+	void rejectsMissingProject() {
+		when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.empty());
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+			() -> service.registerTeam(UUID.randomUUID(), COURSE_ID, PROJECT_ID, List.of()));
+		assertEquals("studentTeam.projectNotInCourse", ex.getReason());
+		verify(serverOperationRepository, never()).save(any());
+	}
+
+	@Test
+	void rejectsProjectFromAnotherCourse() {
+		when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(
+			project(PROJECT_ID, UUID.randomUUID(), Instant.now())));
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+			() -> service.registerTeam(UUID.randomUUID(), COURSE_ID, PROJECT_ID, List.of()));
+		assertEquals("studentTeam.projectNotInCourse", ex.getReason());
+	}
+
+	@Test
+	void rejectsMissingCourse() {
+		when(courseRepository.lockById(any())).thenReturn(Optional.empty());
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+			() -> service.registerTeam(UUID.randomUUID(), COURSE_ID, PROJECT_ID, List.of()));
+		assertEquals("studentTeam.ownerNotActive", ex.getReason());
+	}
+
+	@Test
+	void requestLocksCourseBeforeReadingTeamState() {
 		UUID owner = UUID.randomUUID();
-		UUID projectA = UUID.randomUUID();
-		UUID unknownProject = UUID.randomUUID();
-		Instant deadline = Instant.parse("2030-06-01T12:00:00Z");
-
-		when(userRepository.findById(eq(owner))).thenReturn(Optional.of(user(owner, "owner", "A0")));
+		when(userRepository.findById(owner)).thenReturn(Optional.of(user(owner, "owner", "A0")));
 		stubActiveRoster(owner);
-		when(studentTeamQuery.teamedStudentIds(eq(COURSE_ID))).thenReturn(Set.of());
-		when(studentTeamQuery.myTeam(eq(owner), eq(COURSE_ID)))
-				.thenReturn(Optional.of(teamView(projectA, owner)));
-		when(projectRepository.findById(eq(projectA)))
-				.thenReturn(Optional.of(project(projectA, COURSE_ID, deadline)));
-		// Target project is unknown -> findById empty -> deadline null -> no collision.
-		when(projectRepository.findById(eq(unknownProject))).thenReturn(Optional.empty());
 		stubOpSaveAssignsId();
+		service.registerTeam(owner, COURSE_ID, PROJECT_ID, List.of());
+		var order = Mockito.inOrder(courseRepository, studentTeamQuery);
+		order.verify(courseRepository).lockById(COURSE_ID);
+		order.verify(studentTeamQuery).myTeam(owner, COURSE_ID);
+		order.verify(studentTeamQuery).teamedStudentIds(COURSE_ID);
+	}
 
-		UUID returned = service.registerTeam(owner, COURSE_ID, unknownProject, List.of());
-
-		assertEquals(SAVED_OP_ID, returned);
-		verify(serverOperationRepository).save(any(ServerOperation.class));
+	@Test
+	void withdrawApprovedTeamIsRejected() {
+		UUID owner = UUID.randomUUID();
+		when(studentTeamQuery.myTeam(owner, COURSE_ID)).thenReturn(Optional.of(new StudentTeamView(
+			PROJECT_ID, "owner", owner, List.of(), StudentTeamView.Status.APPROVED)));
+		ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> service.withdraw(owner, COURSE_ID));
+		assertEquals("studentTeam.withdrawApprovedUnsupported", ex.getReason());
+		verify(serverOperationService, never()).delete(any(), any());
 	}
 
 	/** Builds a PENDING IMPORT_TEAMS op requested by the given owner, with a fixed id. */
@@ -483,7 +513,7 @@ class StudentTeamServiceTest {
 		// Owner's own team contains only the owner; m2 is on ANOTHER team.
 		when(studentTeamQuery.myTeam(eq(owner), eq(COURSE_ID)))
 				.thenReturn(Optional.of(teamView(PROJECT_ID, owner)));
-		when(studentTeamQuery.teamedStudentIds(eq(COURSE_ID))).thenReturn(Set.of(owner, m2));
+		when(studentTeamQuery.teamedStudentIdsExcludingOwner(eq(COURSE_ID), eq(owner))).thenReturn(Set.of(m2));
 
 		ResponseStatusException ex = assertThrows(ResponseStatusException.class,
 				() -> service.editRoster(owner, COURSE_ID, PROJECT_ID, List.of(m2)));

@@ -1,5 +1,6 @@
 package cz.fit.tsm.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -31,6 +32,10 @@ public interface ServerOperationRepository extends JpaRepository<ServerOperation
 
 	List<ServerOperation> findByTypeAndStatusOrderByCreatedAtDesc(
 			ServerOperationType type, ServerOperationStatus status);
+
+	/** IMPORT_TEAMS reservations use this with the in-flight statuses (PENDING, APPROVED). */
+	List<ServerOperation> findByTypeAndStatusInOrderByCreatedAtDesc(
+			ServerOperationType type, Collection<ServerOperationStatus> statuses);
 
 	List<ServerOperation> findByRequestedByOrderByCreatedAtDesc(UUID requestedBy);
 

@@ -35,10 +35,10 @@ import cz.fit.tsm.service.csv.ParsedTeamRow;
 
 /**
  * Read-only projection of the derived student-team state (PR #18). There is no
- * student-team table: a team is either a PENDING {@code IMPORT_TEAMS} operation
- * (members encoded in its jsonb payload, team_name = owner's username) awaiting
- * admin approval, or a provisioned {@code teams}/{@code team_members} pair created
- * when the operation is approved. This service unifies both views so the student
+ * student-team table: a team is either an in-flight {@code IMPORT_TEAMS} operation
+ * (members encoded in its jsonb payload, team_name = owner's username) that is
+ * PENDING admin approval or APPROVED but not yet executed, or a provisioned {@code teams}/{@code team_members} pair created
+ * when the operation is executed. This service unifies both views so the student
  * UI and the team-formation guards can ask "who is already on a team?" and "what
  * is my team?" without caring which state a team is in.
  *
@@ -47,6 +47,9 @@ import cz.fit.tsm.service.csv.ParsedTeamRow;
  */
 @Service
 public class StudentTeamQuery {
+
+	private static final List<ServerOperationStatus> IN_FLIGHT_STATUSES =
+			List.of(ServerOperationStatus.PENDING, ServerOperationStatus.APPROVED);
 
 	private final ServerOperationRepository serverOperationRepository;
 	private final ServerOperationProjectRepository serverOperationProjectRepository;
@@ -69,18 +72,48 @@ public class StudentTeamQuery {
 
 	/**
 	 * The students in the course who are already on a team, whether the team is
-	 * provisioned or still pending approval. Used by the team-formation guards to
+	 * provisioned or still in flight (pending approval, or approved but not yet
+	 * executed). Used by the team-formation guards to
 	 * reject a student who is already committed.
 	 */
 	public Set<UUID> teamedStudentIds(UUID courseId) {
 		Set<UUID> result = new LinkedHashSet<>(provisionedStudentIds(courseId));
-		result.addAll(pendingStudentIds(courseId));
+		result.addAll(inFlightStudentIds(courseId));
+		return result;
+	}
+
+	/**
+	 * Like {@link #teamedStudentIds}, but ignores reservations held by the owner's
+	 * own team: provisioned teams named after the owner's username and in-flight
+	 * operations the owner requested. Used when the owner edits or re-attaches
+	 * their team, so that keeping current teammates is allowed. Reservations held
+	 * by any other team still count, so a mere member cannot use this exemption.
+	 */
+	public Set<UUID> teamedStudentIdsExcludingOwner(UUID courseId, UUID ownerId) {
+		String ownerTeamName = userRepository.findById(ownerId).map(User::getUsername).orElse(null);
+		Set<UUID> projectIds = courseProjectIds(courseId);
+		Set<UUID> result = new LinkedHashSet<>();
+		for (UUID projectId : projectIds) {
+			Map<UUID, String> namesById = teamRepository.findByProjectId(projectId).stream()
+					.collect(Collectors.toMap(Team::getId, Team::getName));
+			for (TeamMembership membership : teamMembershipRepository.findByProjectId(projectId)) {
+				String teamName = namesById.get(membership.getTeamId());
+				if (ownerTeamName == null || !ownerTeamName.equals(teamName)) {
+					result.add(membership.getStudentId());
+				}
+			}
+		}
+		for (ServerOperation op : inFlightOpsInProjects(projectIds)) {
+			if (!ownerId.equals(op.getRequestedBy())) {
+				addPayloadStudents(op, result);
+			}
+		}
 		return result;
 	}
 
 	/**
 	 * The students in the course who are on a <em>provisioned</em> team only
-	 * (ignores pending operations). Contributes to {@link #teamedStudentIds}.
+	 * (ignores in-flight operations). Contributes to {@link #teamedStudentIds}.
 	 */
 	public Set<UUID> provisionedStudentIds(UUID courseId) {
 		Set<UUID> result = new LinkedHashSet<>();
@@ -138,8 +171,8 @@ public class StudentTeamQuery {
 
 	/**
 	 * The student's team for display, if any. Prefers a provisioned membership,
-	 * then a pending team the student owns, then a pending team the student is a
-	 * member of. Empty if the student is on no team in the course.
+	 * then an in-flight (PENDING or APPROVED) team the student owns, then one the
+	 * student is a member of; within each, the newest operation wins. Empty if the student is on no team in the course.
 	 */
 	public Optional<StudentTeamView> myTeam(UUID studentId, UUID courseId) {
 		Set<UUID> projectIds = courseProjectIds(courseId);
@@ -149,16 +182,16 @@ public class StudentTeamQuery {
 			return provisioned;
 		}
 
-		List<ServerOperation> pendingOps = pendingOpsInProjects(projectIds);
+		List<ServerOperation> inFlightOps = inFlightOpsInProjects(projectIds);
 
-		// Owned pending team takes priority over being a member of someone else's.
-		for (ServerOperation op : pendingOps) {
+		// Owned in-flight team takes priority over being a member of someone else's.
+		for (ServerOperation op : inFlightOps) {
 			if (studentId.equals(op.getRequestedBy())) {
-				return Optional.of(pendingView(op, projectOf(op)));
+				return Optional.of(inFlightView(op, projectOf(op)));
 			}
 		}
-		for (ServerOperation op : pendingOps) {
-			StudentTeamView view = pendingView(op, projectOf(op));
+		for (ServerOperation op : inFlightOps) {
+			StudentTeamView view = inFlightView(op, projectOf(op));
 			boolean isMember = view.members().stream()
 					.anyMatch(m -> studentId.equals(m.studentId()));
 			if (isMember) {
@@ -172,7 +205,7 @@ public class StudentTeamQuery {
 	 * All provisioned teams on a project with their members' display info, for the
 	 * teacher's read-only "who is on each team" view. Teams with no members still
 	 * appear (empty member list). Members are sorted by username and teams by name
-	 * for stable output. Pending (unapproved) teams are not included — this view
+	 * for stable output. In-flight (not yet executed) teams are not included — this view
 	 * reflects only teams that have been provisioned.
 	 */
 	public List<ProjectTeamView> teamsForProject(UUID projectId) {
@@ -211,16 +244,19 @@ public class StudentTeamQuery {
 		return result;
 	}
 
-	private Set<UUID> pendingStudentIds(UUID courseId) {
-		Set<UUID> projectIds = courseProjectIds(courseId);
+	private Set<UUID> inFlightStudentIds(UUID courseId) {
 		Set<UUID> result = new LinkedHashSet<>();
-		for (ServerOperation op : pendingOpsInProjects(projectIds)) {
-			for (ParsedTeamRow row : TeamImportPayload.decodeRows(op.getPayload())) {
-				userRepository.findByAdmissionNumber(row.admissionNumber())
-						.ifPresent(user -> result.add(user.getId()));
-			}
+		for (ServerOperation op : inFlightOpsInProjects(courseProjectIds(courseId))) {
+			addPayloadStudents(op, result);
 		}
 		return result;
+	}
+
+	private void addPayloadStudents(ServerOperation op, Set<UUID> result) {
+		for (ParsedTeamRow row : TeamImportPayload.decodeRows(op.getPayload())) {
+			userRepository.findByAdmissionNumber(row.admissionNumber())
+					.ifPresent(user -> result.add(user.getId()));
+		}
 	}
 
 	private Optional<StudentTeamView> provisionedTeamFor(UUID studentId, Set<UUID> projectIds) {
@@ -252,7 +288,7 @@ public class StudentTeamQuery {
 		return Optional.empty();
 	}
 
-	private StudentTeamView pendingView(ServerOperation op, UUID projectId) {
+	private StudentTeamView inFlightView(ServerOperation op, UUID projectId) {
 		List<ParsedTeamRow> rows = TeamImportPayload.decodeRows(op.getPayload());
 		String teamName = rows.isEmpty() ? null : rows.get(0).teamName();
 		List<StudentTeamView.MemberView> members = new ArrayList<>();
@@ -262,8 +298,10 @@ public class StudentTeamQuery {
 							user.getId(), user.getUsername(), fullName(user)))
 					.orElseGet(() -> new StudentTeamView.MemberView(null, null, null)));
 		}
-		return new StudentTeamView(projectId, teamName, op.getRequestedBy(), members,
-				StudentTeamView.Status.PENDING);
+		StudentTeamView.Status status = op.getStatus() == ServerOperationStatus.APPROVED
+				? StudentTeamView.Status.APPROVED
+				: StudentTeamView.Status.PENDING;
+		return new StudentTeamView(projectId, teamName, op.getRequestedBy(), members, status);
 	}
 
 	/** The owner's id for a student team, resolved from the team name (= owner's username). */
@@ -283,10 +321,15 @@ public class StudentTeamQuery {
 				.orElseGet(() -> new StudentTeamView.MemberView(studentId, null, null));
 	}
 
-	private List<ServerOperation> pendingOpsInProjects(Set<UUID> projectIds) {
+	/**
+	 * IMPORT_TEAMS operations in the given projects that still reserve their
+	 * members: awaiting approval, or approved but without execution feedback yet.
+	 * REJECTED, FAILED, and COMPLETED operations release their reservation.
+	 */
+	private List<ServerOperation> inFlightOpsInProjects(Set<UUID> projectIds) {
 		List<ServerOperation> result = new ArrayList<>();
-		for (ServerOperation op : serverOperationRepository.findByTypeAndStatusOrderByCreatedAtDesc(
-				ServerOperationType.IMPORT_TEAMS, ServerOperationStatus.PENDING)) {
+		for (ServerOperation op : serverOperationRepository.findByTypeAndStatusInOrderByCreatedAtDesc(
+				ServerOperationType.IMPORT_TEAMS, IN_FLIGHT_STATUSES)) {
 			UUID projectId = projectOf(op);
 			if (projectId != null && projectIds.contains(projectId)) {
 				result.add(op);

@@ -76,12 +76,14 @@ public class TeamImportService {
 	private final UserRepository userRepository;
 	private final TeamRepository teamRepository;
 	private final TeamMembershipRepository teamMembershipRepository;
+	private final StudentTeamQuery studentTeamQuery;
 
 	public TeamImportService(ProjectRepository projectRepository, CourseRepository courseRepository,
 			TeamCsvParser parser, ServerOperationRepository operationRepository,
 			ServerOperationProjectRepository operationProjectRepository,
 			UserRepository userRepository, TeamRepository teamRepository,
-			TeamMembershipRepository teamMembershipRepository) {
+			TeamMembershipRepository teamMembershipRepository, StudentTeamQuery studentTeamQuery) {
+		this.studentTeamQuery = studentTeamQuery;
 		this.projectRepository = projectRepository;
 		this.courseRepository = courseRepository;
 		this.parser = parser;
@@ -145,7 +147,12 @@ public class TeamImportService {
 	 *
 	 * <p>Runs in its OWN transaction ({@code REQUIRES_NEW}), mirroring
 	 * {@link StudentImportService#executeApproved}, so an execution failure here
-	 * does not mark the feedback transaction rollback-only.
+	 * does not mark the feedback transaction rollback-only. The course row lock,
+	 * conflict check and membership writes all run inside this transaction, serializing
+	 * imports with student reservation requests. Conflicts are detected before any writes.
+	 *
+	 * @throws TeamImportConflictException if a decoded row conflicts with a provisioned
+	 *         team in this course (all rows are checked, not just confirmed logins)
 	 */
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	public StudentImportResultResponse executeApproved(UUID projectId, ServerOperation operation,
@@ -159,6 +166,17 @@ public class TeamImportService {
 
 		List<ParsedTeamRow> rows = TeamImportPayload.decodeRows(operation.getPayload());
 		List<RowError> parseErrors = TeamImportPayload.decodeErrors(operation.getPayload());
+
+		if (course != null) {
+			// Hold the same course lock as student requests until all membership writes commit.
+			// Lock and guard belong to this transaction, NOT the outer feedback transaction:
+			// a lock waiter must not hold the lock while borrowing another pooled connection.
+			courseRepository.lockById(project.getCourseId())
+					.orElseThrow(() -> new IllegalStateException("Course disappeared during team import"));
+			if (studentTeamQuery.hasProvisionedTeamConflict(project.getCourseId(), projectId, rows)) {
+				throw new TeamImportConflictException();
+			}
+		}
 
 		// Resolve names within THIS project; identically named teams elsewhere
 		// must not be touched. Clear every target before inserting any rows.
