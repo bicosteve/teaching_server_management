@@ -223,10 +223,23 @@ rebuilding so one import can move students between them without violating the
 per-project membership constraint. A confirmed student still assigned to an
 omitted team is preserved there and reported as a row error, not falsely added.
 
-This is a database-side correction. The separate feedback conflict guard still
-blocks existing-member roster edits/reimports (TSM-02), and the Linux client
-still appends group membership rather than revoking removed members (TSM-05).
-This change does not provide end-to-end roster removal or access revocation.
+### Team-aware feedback conflict check (TSM-02)
+
+Successful client feedback permits roster edits and re-imports of existing
+teams. On the target project, memberships in any team named in the payload
+are allowed because those teams will be replaced together. On other projects
+in the same course, a membership is allowed only when its team name matches
+that student's destination team name. Any different-team membership still
+rejects the whole operation before database memberships are changed. Other
+courses are not considered. This rule applies to student requests and teacher
+CSV imports; matching names identify the same logical team across projects.
+
+The check considers all decoded payload rows, not just client-confirmed users.
+It is not concurrency control: reservation and execution races remain separate
+work (TSM-03). Rejection after feedback cannot undo changes already made by the
+Linux client. The client still appends group membership rather than revoking
+removed members (TSM-05), so database roster removal does not establish Linux
+access revocation.
 
 The PostgreSQL-backed suite is opt-in (not discovered by default Surefire).
 Use JDK 25 and a **disposable** PostgreSQL database initialized from
