@@ -134,7 +134,8 @@ public class TeamImportService {
 	 * in the decoded payload, then rebuild from confirmed rows. Omitted teams
 	 * remain unchanged. All target teams are cleared before rebuilding, allowing
 	 * moves between named teams without violating project-student uniqueness.
-	 * Team rows and Linux groups remain intact; the client appends to groups.
+	 * Team rows and Linux groups remain intact; the client reconciles named groups
+ * before reporting success. Failed reconciliation must not apply this import.
 	 * Empty payloads clear nothing. Named teams with no confirmed logins are
 	 * cleared but not rebuilt, preserving the existing confirmed-login gate.
 	 *
