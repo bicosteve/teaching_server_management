@@ -181,7 +181,7 @@ In rough priority order:
    that would most improve correctness.
 
 3. **Make attach / roster-edit not require full re-approval where possible.**
-   Because `executeApproved` is a full-replace re-import, every edit reverts an
+   Because a roster edit enqueues a fresh import, every edit requires an
    approved team to pending. Distinguishing "membership changed (needs the
    agent)" from "project link changed (DB-only)" could let project re-assignment
    avoid a provisioning round-trip.
@@ -210,3 +210,34 @@ In rough priority order:
 - [`docs/design/student-team-registration.md`](docs/design/student-team-registration.md) — full design, decisions, invariants, and open risks for the team feature.
 - [`client/README.md`](client/README.md) — the privileged client agent (and the optional SSH-lockout recovery cron).
 - `make help` — all available developer and testing targets.
+
+
+### Team-import replacement semantics (TSM-01)
+
+Teacher CSV imports and student requests replace memberships **only for teams
+named in decoded payload rows** on the target project. Omitted teams remain
+unchanged. Within each named team, only known users confirmed in the client's
+`provisionedLogins` are rebuilt; a named team with no confirmed members is left
+empty. Empty payloads change nothing. All named teams are cleared before
+rebuilding so one import can move students between them without violating the
+per-project membership constraint. A confirmed student still assigned to an
+omitted team is preserved there and reported as a row error, not falsely added.
+
+This is a database-side correction. The separate feedback conflict guard still
+blocks existing-member roster edits/reimports (TSM-02), and the Linux client
+still appends group membership rather than revoking removed members (TSM-05).
+This change does not provide end-to-end roster removal or access revocation.
+
+The PostgreSQL-backed suite is opt-in (not discovered by default Surefire).
+Use JDK 25 and a **disposable** PostgreSQL database initialized from
+`server/scripts/init-db.sql`. It commits fixtures without cleaning up:
+
+```bash
+# Set TSM_IT_DATASOURCE_URL, TSM_IT_DATASOURCE_USERNAME and
+# TSM_IT_DATASOURCE_PASSWORD privately for the disposable database only.
+cd server
+TSM_IT_DISPOSABLE_DB=true ./mvnw -Dtest=StudentTeamProvisioningIT test
+```
+
+Without the datasource URL and explicit disposable-database acknowledgement,
+this suite is skipped. Check the executed/skipped counts.

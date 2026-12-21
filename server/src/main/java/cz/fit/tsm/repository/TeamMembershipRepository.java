@@ -1,5 +1,6 @@
 package cz.fit.tsm.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -13,6 +14,8 @@ public interface TeamMembershipRepository extends JpaRepository<TeamMembership, 
     List<TeamMembership> findByProjectId(UUID projectId);
 
     void deleteByProjectId(UUID projectId);
+
+ void deleteByTeamIdIn(Collection<UUID> teamIds);
 
     boolean existsByProjectIdAndStudentId(UUID projectId, UUID studentId);
 }
