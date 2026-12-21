@@ -128,10 +128,13 @@ public class TeamImportService {
 	 * rebuilds the app-side {@code Team}/{@code TeamMembership} rows for the
 	 * project, but ONLY for the logins the client confirms it provisioned.
 	 *
-	 * <p>Full-replace re-import: the project's existing memberships are deleted
-	 * at the start, then rebuilt from the confirmed rows — so a student moved
-	 * from team A to B ends up only in B. The {@code Team} rows (and their Linux
-	 * groups, which the client appends to) are left intact.
+	 * <p>Per-team replacement: clear memberships only for existing teams named
+	 * in the decoded payload, then rebuild from confirmed rows. Omitted teams
+	 * remain unchanged. All target teams are cleared before rebuilding, allowing
+	 * moves between named teams without violating project-student uniqueness.
+	 * Team rows and Linux groups remain intact; the client appends to groups.
+	 * Empty payloads clear nothing. Named teams with no confirmed logins are
+	 * cleared but not rebuilt, preserving the existing confirmed-login gate.
 	 *
 	 * <p>For each decoded row: the student is resolved by {@code admission_number}
 	 * and, if the client did NOT provision that student's login, the row is an
@@ -154,12 +157,25 @@ public class TeamImportService {
 		// legacy project without a resolvable course still imports.
 		Course course = courseRepository.findById(project.getCourseId()).orElse(null);
 
-		// Full-replace re-import: drop existing app-side memberships for the
-		// project, then rebuild from the client-confirmed rows below.
-		teamMembershipRepository.deleteByProjectId(projectId);
-
 		List<ParsedTeamRow> rows = TeamImportPayload.decodeRows(operation.getPayload());
 		List<RowError> parseErrors = TeamImportPayload.decodeErrors(operation.getPayload());
+
+		// Resolve names within THIS project; identically named teams elsewhere
+		// must not be touched. Clear every target before inserting any rows.
+		Set<UUID> replacedTeamIds = new HashSet<>();
+		Set<String> teamNames = new HashSet<>();
+		for (ParsedTeamRow row : rows) {
+			if (teamNames.add(row.teamName())) {
+				teamRepository.findByProjectIdAndName(projectId, row.teamName())
+						.map(Team::getId).ifPresent(replacedTeamIds::add);
+			}
+		}
+		if (!replacedTeamIds.isEmpty()) {
+			teamMembershipRepository.deleteByTeamIdIn(replacedTeamIds);
+			// Hibernate may schedule inserts before deletes: force deletion now
+			// so reimports respect uq_team_members_project_student.
+			teamMembershipRepository.flush();
+		}
 
 		List<StudentImportRowOutcome> outcomes = new ArrayList<>();
 		for (RowError error : parseErrors) {
@@ -191,9 +207,14 @@ public class TeamImportService {
 			Team team = teamRepository.findByProjectIdAndName(projectId, row.teamName())
 					.orElseGet(() -> teamRepository.save(
 							new Team(projectId, row.teamName(), storagePath(course, project, row.teamName()))));
-			if (!teamMembershipRepository.existsByProjectIdAndStudentId(projectId, user.getId())) {
-				teamMembershipRepository.save(new TeamMembership(team.getId(), user.getId(), projectId));
+			if (teamMembershipRepository.existsByProjectIdAndStudentId(projectId, user.getId())) {
+				// A membership surviving the named-team delete belongs to an omitted
+				// team. Preserve it, but never claim the requested move succeeded.
+				outcomes.add(new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.ERROR,
+						"f7.teamImport.row.assignedToOtherTeam", user.getUsername()));
+				continue;
 			}
+			teamMembershipRepository.save(new TeamMembership(team.getId(), user.getId(), projectId));
 			outcomes.add(new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.CREATED,
 					"f7.teamImport.row.created", user.getUsername()));
 		}

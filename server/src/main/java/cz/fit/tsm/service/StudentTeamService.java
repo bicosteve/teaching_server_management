@@ -97,8 +97,8 @@ public class StudentTeamService {
 	}
 
 	/**
-	 * Owner-only roster change: enqueue a FRESH {@code IMPORT_TEAMS} op (a full-replace
-	 * re-import) with the given roster. Unlike {@link #registerTeam}, the owner's own
+	 * Owner-only roster change: enqueue a FRESH {@code IMPORT_TEAMS} op (a named-team replacement
+	 * import) with the given roster. Unlike {@link #registerTeam}, the owner's own
 	 * existing team members are exempt from the already-teamed rejection, so re-adding
 	 * current teammates is allowed while adding someone on ANOTHER team is still refused.
 	 * Returns the created operation's id.

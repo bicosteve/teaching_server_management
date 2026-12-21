@@ -145,7 +145,7 @@ class TeamImportFeedbackTest {
         StudentImportResultResponse response =
                 service.executeApproved(PROJECT_ID, op, List.of("ann"));
 
-        verify(teamMembershipRepository).deleteByProjectId(PROJECT_ID);
+        verify(teamMembershipRepository, never()).deleteByProjectId(PROJECT_ID);
 
         ArgumentCaptor<TeamMembership> captor = ArgumentCaptor.forClass(TeamMembership.class);
         verify(teamMembershipRepository).save(captor.capture());
@@ -174,7 +174,7 @@ class TeamImportFeedbackTest {
         StudentImportResultResponse response =
                 service.executeApproved(PROJECT_ID, op, List.of());
 
-        verify(teamMembershipRepository).deleteByProjectId(PROJECT_ID);
+        verify(teamMembershipRepository, never()).deleteByProjectId(PROJECT_ID);
         verify(teamMembershipRepository, never()).save(any(TeamMembership.class));
 
         assertEquals(0, response.created());
@@ -201,7 +201,7 @@ class TeamImportFeedbackTest {
         StudentImportResultResponse response =
                 service.executeApproved(PROJECT_ID, op, null);
 
-        verify(teamMembershipRepository).deleteByProjectId(PROJECT_ID);
+        verify(teamMembershipRepository, never()).deleteByProjectId(PROJECT_ID);
         verify(teamMembershipRepository, never()).save(any(TeamMembership.class));
 
         assertEquals(0, response.created());
@@ -212,12 +212,11 @@ class TeamImportFeedbackTest {
     }
 
     /**
-     * (c) Re-import fully replaces memberships: ann previously in Alpha, new
-     * CSV moves ann to Beta with ann confirmed. deleteByProjectId is called,
-     * and ann's new membership points at the Beta team.
-     */
-    @Test
-    void feedbackSuccess_reimport_fullyReplacesMemberships() {
+ * (c) Re-import clears the named Beta team and rebuilds ann's membership.
+ * PostgreSQL-backed tests assert that omitted teams are preserved.
+ */
+ @Test
+    void feedbackSuccess_reimport_replacesNamedTeamOnly() {
         User ann = student("A001", "ann");
         ServerOperation op = teamOp(new ParsedTeamRow(1, "Beta", "A001"));
 
@@ -229,11 +228,13 @@ class TeamImportFeedbackTest {
         StudentImportResultResponse response =
                 service.executeApproved(PROJECT_ID, op, List.of("ann"));
 
-        verify(teamMembershipRepository).deleteByProjectId(PROJECT_ID);
+        verify(teamMembershipRepository, never()).deleteByProjectId(PROJECT_ID);
 
         ArgumentCaptor<TeamMembership> captor = ArgumentCaptor.forClass(TeamMembership.class);
         verify(teamMembershipRepository).save(captor.capture());
-        assertEquals(betaId, captor.getValue().getTeamId());
+        verify(teamMembershipRepository).deleteByTeamIdIn(java.util.Set.of(betaId));
+ verify(teamMembershipRepository).flush();
+ assertEquals(betaId, captor.getValue().getTeamId());
         assertEquals(ann.getId(), captor.getValue().getStudentId());
         assertEquals(1, response.created());
     }

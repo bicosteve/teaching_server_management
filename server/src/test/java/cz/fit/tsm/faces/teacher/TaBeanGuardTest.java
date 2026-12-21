@@ -17,9 +17,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -209,7 +209,10 @@ class TaBeanGuardTest {
     }
 }
 
-@Configuration
+// @TestConfiguration (not @Configuration): a top-level @Configuration in the test
+// tree is picked up by the full @SpringBootTest component scan, where its mock
+// HomeBean collides with the real one. @SpringJUnitConfig above still loads it.
+@TestConfiguration
 @EnableMethodSecurity
 class BeanGuardConfig {
 
