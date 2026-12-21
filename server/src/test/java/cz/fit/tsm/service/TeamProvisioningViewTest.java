@@ -41,6 +41,7 @@ class TeamProvisioningViewTest {
     private CourseRepository courseRepository;
     private EnrollmentRepository enrollmentRepository;
     private TeamProvisioningView view;
+ private TeamGroupScope scope;
 
     private Map<String, Object> payload;
 
@@ -78,8 +79,11 @@ class TeamProvisioningViewTest {
                 Arrays.asList(3, "Beta", "A3"));
         payload = Map.of("rows", rows, "errors", List.of());
 
-        view = new TeamProvisioningView(userRepository, projectRepository, courseRepository,
-                enrollmentRepository);
+        scope = Mockito.mock(TeamGroupScope.class);
+ when(scope.build(PROJECT_ID, java.util.Set.of("Alpha", "Beta")))
+ .thenReturn(Map.of("version", 1, "complete", true));
+ view = new TeamProvisioningView(userRepository, projectRepository, courseRepository,
+                enrollmentRepository, scope);
     }
 
     @Test
@@ -87,7 +91,9 @@ class TeamProvisioningViewTest {
     void build_resolvesLoginsPerTeam_omitsUnenrolled_andLeaksNoPii() {
         Map<String, Object> block = view.build(payload, PROJECT_ID);
 
-        assertEquals("OS", block.get("course_name"));
+        assertEquals(Map.of("version", 1, "complete", true), block.get("group_scope"));
+ Mockito.verify(scope).build(PROJECT_ID, java.util.Set.of("Alpha", "Beta"));
+ assertEquals("OS", block.get("course_name"));
         assertEquals("2026", block.get("academic_year"));
 
         List<Map<String, Object>> teams = (List<Map<String, Object>>) block.get("teams");

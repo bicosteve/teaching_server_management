@@ -27,6 +27,8 @@ import cz.fit.tsm.service.csv.ParsedTeamRow;
  * derivation) and, per team, a {@code team_name} plus a {@code members} list of
  * {@code {login}}. It carries NO {@code admission_number}, email, or name — the
  * PII invariant (N-series). The login is read from the enrolled {@link User}.
+ * Target-only group_scope attestations let the client reject namespace collisions
+ * without exposing the global course/team inventory in shared responses.
  *
  * <p>A row whose {@code admission_number} is unknown or not enrolled in the
  * project's course is simply omitted here; it surfaces as an ERROR at feedback
@@ -36,6 +38,7 @@ import cz.fit.tsm.service.csv.ParsedTeamRow;
 public class TeamProvisioningView {
 
     private final UserRepository userRepository;
+ private final TeamGroupScope groupScope;
     private final ProjectRepository projectRepository;
     private final CourseRepository courseRepository;
     private final EnrollmentRepository enrollmentRepository;
@@ -43,8 +46,9 @@ public class TeamProvisioningView {
     public TeamProvisioningView(UserRepository userRepository,
             ProjectRepository projectRepository,
             CourseRepository courseRepository,
-            EnrollmentRepository enrollmentRepository) {
+            EnrollmentRepository enrollmentRepository, TeamGroupScope groupScope) {
         this.userRepository = userRepository;
+ this.groupScope = groupScope;
         this.projectRepository = projectRepository;
         this.courseRepository = courseRepository;
         this.enrollmentRepository = enrollmentRepository;
@@ -89,6 +93,7 @@ public class TeamProvisioningView {
         block.put("course_name", course.getName());
         block.put("academic_year", course.getAcademicYear());
         block.put("teams", teamBlocks);
+        block.put("group_scope", groupScope.build(projectId, teams.keySet()));
         return block;
     }
 }

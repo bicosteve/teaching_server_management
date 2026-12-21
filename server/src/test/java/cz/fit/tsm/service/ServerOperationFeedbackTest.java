@@ -655,7 +655,17 @@ class ServerOperationFeedbackTest {
 
 	// ---- Student-team approval-time race resolver (IMPORT_TEAMS) ----
 
-	private static final UUID PROJECT_ID = UUID.randomUUID();
+	@Test
+ void failedTeamReconciliationDoesNotImportEvenWhenSomeLoginsWereConfirmed() {
+     ServerOperation op = approvedTeamsOpWithMemberS();
+     when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+     when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+     service.reportExecutionFeedback(OP_ID, false, "gpasswd removal failed", List.of("s"));
+     assertEquals(ServerOperationStatus.FAILED, op.getStatus());
+     verify(teamImportService, never()).executeApproved(any(), any(), any());
+ }
+
+ private static final UUID PROJECT_ID = UUID.randomUUID();
 	private static final UUID STUDENT_S_ID = UUID.randomUUID();
 
 	/** An APPROVED IMPORT_TEAMS op whose payload contains member S (admission A_S). */

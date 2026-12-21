@@ -1,0 +1,18 @@
+[
+  {"kind":"course","course":"Operating Systems","year":"2025/26","want":"c-operating-systems-2025-26"},
+  {"kind":"team","course":"Operating Systems","year":"2025/26","team":"Alpha Team","want":"c-operating-systems-alpha-team"},
+  {"kind":"team","course":"OS","year":"2024","team":"Alpha","want":"c-os-alpha"},
+  {"kind":"team","course":"OS","year":"2025","team":"Alpha","want":"c-os-alpha"},
+  {"kind":"team","course":" OS ","year":"2025","team":"ALPHA__Squad!","want":"c-os-alpha-squad"},
+  {"kind":"team","course":"ÖS İ","year":"2025","team":"Žlutý_tým","want":"c-s-i-lut-t-m"},
+  {"kind":"course","course":"3D Graphics","year":"2025","want":"c-3d-graphics-2025"},
+  {"kind":"team","course":"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789","year":"2025","team":"Alpha","want":"c-abcdefghijklmnopqrstuvwx-alpha"},
+  {"kind":"course","course":"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789","year":"2025","want":"c-abcdefghijklmnopqrstuvwxy-2025"},
+  {"kind":"team","course":"OS","year":"2025","team":"Alpha_Squad","want":"c-os-alpha-squad"},
+  {"kind":"team","course":"OS","year":"2025","team":"Alpha-Squad","want":"c-os-alpha-squad"},
+  {"kind":"team","course":"OS","year":"2025","team":"","want":null},
+  {"kind":"team","course":"OS","year":"2025","team":"abcdefghijklmnopqrstuvwxyz012345","want":null},
+  {"kind":"course","course":"OS","year":"abcdefghijklmnopqrstuvwxyz012345","want":null},
+  {"kind":"course","course":"!!!","year":"2025","want":null},
+  {"kind":"team","course":"中文","year":"2025","team":"Alpha","want":null}
+]

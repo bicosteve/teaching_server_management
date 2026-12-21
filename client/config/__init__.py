@@ -31,6 +31,7 @@ COMMAND_TIMEOUT = 30
 GROUPADD = "/usr/sbin/groupadd"
 GROUPDEL = "/usr/sbin/groupdel"
 GROUPMOD = "/usr/sbin/groupmod"
+GPASSWD = "/usr/bin/gpasswd"
 GETENT = "/usr/bin/getent"
 SUDO = "sudo"
 
