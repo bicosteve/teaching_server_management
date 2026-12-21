@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import subprocess
+
 from config import (
     GETENT,
     GROUP_LOOKUP_TIMEOUT,
@@ -76,12 +78,22 @@ class StudentImportHandler(OperationHandler):
             login = student["login"]
 
             # Check if OS user already exists (idempotent).
-            user_exists = (
-                run_command(
+            try:
+                passwd_check = run_command(
                     [GETENT, "passwd", login], timeout=GROUP_LOOKUP_TIMEOUT
-                ).returncode
-                == 0
-            )
+                )
+            except (subprocess.TimeoutExpired, OSError) as exc:
+                failed.append({"login": login, "error": f"getent passwd lookup failed: {exc}"})
+                continue
+
+            if passwd_check.returncode == 0:
+                user_exists = True
+            elif passwd_check.returncode == 2:
+                user_exists = False
+            else:
+                err_detail = (passwd_check.stderr or passwd_check.stdout or "").strip() or f"exit {passwd_check.returncode}"
+                failed.append({"login": login, "error": f"getent passwd failed ({err_detail})"})
+                continue
 
             if not user_exists:
                 try:
@@ -91,7 +103,7 @@ class StudentImportHandler(OperationHandler):
                     )
                 except SudoAuthenticationError:
                     raise
-                except ShellCommandError as exc:
+                except (ShellCommandError, subprocess.TimeoutExpired, OSError) as exc:
                     failed.append({"login": login, "error": str(exc)})
                     continue
 
@@ -103,7 +115,7 @@ class StudentImportHandler(OperationHandler):
                 )
             except SudoAuthenticationError:
                 raise
-            except ShellCommandError as exc:
+            except (ShellCommandError, subprocess.TimeoutExpired, OSError) as exc:
                 failed.append({"login": login, "error": str(exc)})
                 continue
 
@@ -111,12 +123,17 @@ class StudentImportHandler(OperationHandler):
 
         total = len(students)
         ok = len(provisioned_logins)
+        for failure in failed:
+            failure["error"] = failure["error"][:300]
+        success = not failed
         return {
             "action": "IMPORT_STUDENTS",
             "operation": "IMPORT_STUDENTS",
+            "success": success,
             "provisioned_logins": provisioned_logins,
             "failed": failed,
-            "message": f"IMPORT_STUDENTS provisioned {ok}/{total} students",
+            "message": (f"IMPORT_STUDENTS provisioned {ok}/{total} students"
+                        + (f"; {len(failed)} failed — inspect partial OS changes before retry" if failed else "")),
         }
 
 

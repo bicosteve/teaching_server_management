@@ -66,7 +66,7 @@ def test_provisions_each_student_and_reports_logins(handler: StudentImportHandle
     with (
         patch(
             "operations.handlers.students.run_command",
-            side_effect=[Mock(returncode=0), Mock(returncode=1), Mock(returncode=1)],
+            side_effect=[Mock(returncode=0), Mock(returncode=2), Mock(returncode=2)],
         ),
         patch("operations.handlers.students.run_sudo") as mock_run_sudo,
     ):
@@ -95,7 +95,7 @@ def test_partial_success_one_student_fails(handler: StudentImportHandler, valid_
     with (
         patch(
             "operations.handlers.students.run_command",
-            side_effect=[Mock(returncode=0), Mock(returncode=1), Mock(returncode=1)],
+            side_effect=[Mock(returncode=0), Mock(returncode=2), Mock(returncode=2)],
         ),
         patch("operations.handlers.students.run_sudo", side_effect=run_sudo_side_effect) as mock_run_sudo,
     ):
@@ -140,7 +140,7 @@ def test_sudo_authentication_error_propagates(handler: StudentImportHandler, sin
     with (
         patch(
             "operations.handlers.students.run_command",
-            side_effect=[Mock(returncode=0), Mock(returncode=1)],
+            side_effect=[Mock(returncode=0), Mock(returncode=2)],
         ),
         patch(
             "operations.handlers.students.run_sudo",
