@@ -704,9 +704,8 @@ class ServerOperationFeedbackTest {
 		when(serverOperationProjectRepository.findByOperationId(OP_ID))
 				.thenReturn(Optional.of(new ServerOperationProject(OP_ID, PROJECT_ID)));
 		when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(project));
-		when(userRepository.findByAdmissionNumber("A_S")).thenReturn(Optional.of(studentS()));
 		// S is already on a provisioned (earlier-approved) team in course C.
-		when(studentTeamQuery.provisionedStudentIds(COURSE_ID)).thenReturn(Set.of(STUDENT_S_ID));
+		when(studentTeamQuery.hasProvisionedTeamConflict(eq(COURSE_ID), eq(PROJECT_ID), any())).thenReturn(true);
 
 		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("s"));
 
@@ -733,9 +732,8 @@ class ServerOperationFeedbackTest {
 		when(serverOperationProjectRepository.findByOperationId(OP_ID))
 				.thenReturn(Optional.of(new ServerOperationProject(OP_ID, PROJECT_ID)));
 		when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(project));
-		when(userRepository.findByAdmissionNumber("A_S")).thenReturn(Optional.of(studentS()));
 		// No one is provisioned yet — no overlap.
-		when(studentTeamQuery.provisionedStudentIds(COURSE_ID)).thenReturn(Set.of());
+		when(studentTeamQuery.hasProvisionedTeamConflict(eq(COURSE_ID), eq(PROJECT_ID), any())).thenReturn(false);
 
 		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("s"));
 
@@ -763,16 +761,13 @@ class ServerOperationFeedbackTest {
 
 		verify(teamImportService).executeApproved(eq(PROJECT_ID), eq(op), any());
 		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
-		verify(studentTeamQuery, never()).provisionedStudentIds(any());
+		verify(studentTeamQuery, never()).hasProvisionedTeamConflict(any(), any(), any());
 	}
 
-	/**
-	 * Fall-through (b): a payload admission number no longer resolves to a user.
-	 * That row is skipped, so even an (unrelated) provisioned set cannot produce a
-	 * false conflict, and the op executes normally.
-	 */
+	/** The guard must receive the decoded rows, including unresolved admissions.
+	 * Resolution and conflict semantics are exercised in StudentTeamQueryTest. */
 	@Test
-	void approvalProceedsWhenAdmissionNumberUnresolved() {
+	void feedbackDelegatesDecodedRowsToTeamConflictQuery() {
 		ServerOperation op = approvedTeamsOpWithMemberS();
 		Project project = new Project(COURSE_ID, "P1", "SOLO", java.time.Instant.now());
 		setIdViaReflection(project, PROJECT_ID);
@@ -782,13 +777,13 @@ class ServerOperationFeedbackTest {
 		when(serverOperationProjectRepository.findByOperationId(OP_ID))
 				.thenReturn(Optional.of(new ServerOperationProject(OP_ID, PROJECT_ID)));
 		when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(project));
-		// The payload's admission number no longer maps to a user -> row skipped.
-		when(userRepository.findByAdmissionNumber("A_S")).thenReturn(Optional.empty());
-		// Even if someone unrelated is provisioned, the skipped row cannot collide.
-		when(studentTeamQuery.provisionedStudentIds(COURSE_ID)).thenReturn(Set.of(STUDENT_S_ID));
+		// The real query handles admission-number resolution; this tests wiring.
+		when(studentTeamQuery.hasProvisionedTeamConflict(eq(COURSE_ID), eq(PROJECT_ID), any())).thenReturn(false);
 
 		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("s"));
 
+		verify(studentTeamQuery).hasProvisionedTeamConflict(eq(COURSE_ID), eq(PROJECT_ID),
+				argThat(rows -> rows.equals(List.of(new ParsedTeamRow(1, "teamname", "A_S")))));
 		verify(teamImportService).executeApproved(eq(PROJECT_ID), eq(op), any());
 		assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
 	}

@@ -35,6 +35,7 @@ import cz.fit.tsm.repository.ServerOperationRepository;
 import cz.fit.tsm.repository.TeamMembershipRepository;
 import cz.fit.tsm.repository.TeamRepository;
 import cz.fit.tsm.repository.UserRepository;
+import cz.fit.tsm.service.csv.ParsedTeamRow;
 
 /**
  * Tests the derived student-team state (no new table): a team is either a PENDING
@@ -404,5 +405,98 @@ class StudentTeamQueryTest {
 		assertEquals(ghost, m.studentId());
 		assertEquals(null, m.username());
 		assertEquals(null, m.fullName());
+	}
+
+	@Test
+	void importAllowsMovesBetweenNamedTeamsOnTargetProject() {
+		User student = conflictStudent();
+		stubMembership(PROJECT_ID, student.getId(), "Old");
+		assertFalse(query.hasProvisionedTeamConflict(COURSE_ID, PROJECT_ID, List.of(
+				new ParsedTeamRow(1, "New", "A1"), new ParsedTeamRow(2, "Old", "UNKNOWN"))));
+	}
+
+	@Test
+	void importRejectsMembershipInOmittedTargetTeam() {
+		User student = conflictStudent();
+		stubMembership(PROJECT_ID, student.getId(), "Omitted");
+		assertTrue(query.hasProvisionedTeamConflict(COURSE_ID, PROJECT_ID,
+				List.of(new ParsedTeamRow(1, "New", "A1"))));
+	}
+
+	@Test
+	void importAllowsSameDestinationNameOnOtherProject() {
+		User student = conflictStudent();
+		stubMembership(OTHER_PROJECT_ID, student.getId(), "Alpha");
+		assertFalse(query.hasProvisionedTeamConflict(COURSE_ID, PROJECT_ID,
+				List.of(new ParsedTeamRow(1, "Alpha", "A1"))));
+	}
+
+	@Test
+	void importRejectsDifferentNameOnOtherProjectEvenIfNamedElsewhereInPayload() {
+		User student = conflictStudent();
+		stubMembership(OTHER_PROJECT_ID, student.getId(), "Beta");
+		assertTrue(query.hasProvisionedTeamConflict(COURSE_ID, PROJECT_ID, List.of(
+				new ParsedTeamRow(1, "Alpha", "A1"), new ParsedTeamRow(2, "Beta", "UNKNOWN"))));
+	}
+
+	@Test
+	void exemptMembershipDoesNotMaskConflictingMembershipForSameStudent() {
+		User student = conflictStudent();
+		stubMembership(PROJECT_ID, student.getId(), "Alpha");
+		stubMembership(OTHER_PROJECT_ID, student.getId(), "Beta");
+		assertTrue(query.hasProvisionedTeamConflict(COURSE_ID, PROJECT_ID,
+				List.of(new ParsedTeamRow(1, "Alpha", "A1"))));
+	}
+
+	@Test
+	void unknownAdmissionCannotConflictAndDoesNotScanTeams() {
+		assertFalse(query.hasProvisionedTeamConflict(COURSE_ID, PROJECT_ID,
+				List.of(new ParsedTeamRow(1, "Alpha", "UNKNOWN"))));
+		Mockito.verifyNoInteractions(projectRepository, teamRepository, teamMembershipRepository);
+	}
+
+	@Test
+	void importScansOnlyProjectsReturnedForItsCourse() {
+		conflictStudent();
+		UUID outsideProject = UUID.randomUUID();
+		when(teamMembershipRepository.findByProjectId(outsideProject))
+				.thenReturn(List.of(new TeamMembership(UUID.randomUUID(), UUID.randomUUID(), outsideProject)));
+		assertFalse(query.hasProvisionedTeamConflict(COURSE_ID, PROJECT_ID,
+				List.of(new ParsedTeamRow(1, "Alpha", "A1"))));
+		Mockito.verify(projectRepository).findByCourseId(COURSE_ID);
+		Mockito.verify(teamMembershipRepository, Mockito.never()).findByProjectId(outsideProject);
+		Mockito.verify(teamRepository, Mockito.never()).findByProjectId(outsideProject);
+	}
+
+	@Test
+	void multipleDestinationsCannotHideDifferentTeamOnOtherProject() {
+		User student = conflictStudent();
+		stubMembership(OTHER_PROJECT_ID, student.getId(), "Alpha");
+		assertTrue(query.hasProvisionedTeamConflict(COURSE_ID, PROJECT_ID, List.of(
+				new ParsedTeamRow(1, "Alpha", "A1"), new ParsedTeamRow(2, "Beta", "A1"))));
+	}
+
+	@Test
+	void unresolvedExistingTeamFailsClosed() {
+		User student = conflictStudent();
+		when(teamMembershipRepository.findByProjectId(PROJECT_ID)).thenReturn(List.of(
+				new TeamMembership(UUID.randomUUID(), student.getId(), PROJECT_ID)));
+		assertTrue(query.hasProvisionedTeamConflict(COURSE_ID, PROJECT_ID,
+				List.of(new ParsedTeamRow(1, "Alpha", "A1"))));
+	}
+
+	private User conflictStudent() {
+		User student = user(UUID.randomUUID(), "ann", "A1", "Ann", "A");
+		when(userRepository.findByAdmissionNumber("A1")).thenReturn(Optional.of(student));
+		when(projectRepository.findByCourseId(COURSE_ID)).thenReturn(List.of(
+				project(PROJECT_ID, COURSE_ID), project(OTHER_PROJECT_ID, COURSE_ID)));
+		return student;
+	}
+
+	private void stubMembership(UUID projectId, UUID studentId, String teamName) {
+		UUID teamId = UUID.randomUUID();
+		when(teamRepository.findByProjectId(projectId)).thenReturn(List.of(team(teamId, projectId, teamName)));
+		when(teamMembershipRepository.findByProjectId(projectId))
+				.thenReturn(List.of(new TeamMembership(teamId, studentId, projectId)));
 	}
 }

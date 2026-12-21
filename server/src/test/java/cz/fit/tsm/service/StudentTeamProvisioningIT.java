@@ -39,7 +39,7 @@ import cz.fit.tsm.service.csv.ParsedTeamCsv;
 import cz.fit.tsm.service.csv.ParsedTeamRow;
 
 /**
- * Database-backed regression tests for student-team provisioning (TSM-01).
+ * Database-backed regression tests for student-team provisioning (TSM-01, TSM-02).
  *
  * <p>Uses the real registration, approval and execution-feedback services
  * against PostgreSQL initialised from {@code scripts/init-db.sql}. Repository
@@ -226,6 +226,226 @@ class StudentTeamProvisioningIT {
  assertEquals(1, result.errors());
  assertEquals(Set.of(), teamMemberIds(f.project(), "Alpha"));
  assertEquals(Set.of(f.bob().getId()), teamMemberIds(f.project(), "Beta"));
+ }
+
+ // ---- TSM-02: feedback must distinguish same-team updates from conflicts ----
+
+ @Test
+ void studentRosterEditAddingMemberIsProvisioned() {
+ Fixture f = enrolledFixture();
+ User admin = admin();
+ assertEquals(ServerOperationStatus.COMPLETED, provision(registerTeam(f, f.ann(), f.bob()), admin, f.ann(), f.bob()));
+
+ UUID edit = studentTeamService.editRoster(f.ann().getId(), f.project().getCourseId(),
+ f.project().getId(), List.of(f.bob().getId(), f.cara().getId()));
+
+ assertEquals(ServerOperationStatus.COMPLETED, provision(edit, admin, f.ann(), f.bob(), f.cara()));
+ assertEquals(Set.of(f.ann().getId(), f.bob().getId(), f.cara().getId()),
+ teamMemberIds(f.project(), f.ann().getUsername()));
+ }
+
+ @Test
+ void studentRosterEditRemovingMemberDropsOnlyThatMember() {
+ Fixture f = enrolledFixture();
+ User admin = admin();
+ assertEquals(ServerOperationStatus.COMPLETED, provision(registerTeam(f, f.ann(), f.bob()), admin, f.ann(), f.bob()));
+ assertEquals(ServerOperationStatus.COMPLETED, provision(registerTeam(f, f.cara()), admin, f.cara()));
+
+ UUID edit = studentTeamService.editRoster(f.ann().getId(), f.project().getCourseId(),
+ f.project().getId(), List.of());
+
+ assertEquals(ServerOperationStatus.COMPLETED, provision(edit, admin, f.ann()));
+ assertEquals(Set.of(f.ann().getId()), teamMemberIds(f.project(), f.ann().getUsername()));
+ assertEquals(Set.of(f.cara().getId()), teamMemberIds(f.project(), f.cara().getUsername()));
+ }
+
+ @Test
+ void teacherReimportOfSameTeamsCompletes() {
+ Fixture f = enrolledFixture();
+ User admin = admin();
+ String csv = csv("Alpha", f.ann(), "Beta", f.bob());
+ assertEquals(ServerOperationStatus.COMPLETED, provision(teacherImport(f, csv), admin, f.ann(), f.bob()));
+
+ assertEquals(ServerOperationStatus.COMPLETED, provision(teacherImport(f, csv), admin, f.ann(), f.bob()));
+ assertEquals(Set.of(f.ann().getId()), teamMemberIds(f.project(), "Alpha"));
+ assertEquals(Set.of(f.bob().getId()), teamMemberIds(f.project(), "Beta"));
+ }
+
+ @Test
+ void teacherReimportMovingStudentsBetweenNamedTeamsCompletes() {
+ Fixture f = enrolledFixture();
+ User admin = admin();
+ assertEquals(ServerOperationStatus.COMPLETED,
+ provision(teacherImport(f, csv("Alpha", f.ann(), "Beta", f.bob())), admin, f.ann(), f.bob()));
+
+ UUID swap = teacherImport(f, csv("Alpha", f.bob(), "Beta", f.ann()));
+
+ assertEquals(ServerOperationStatus.COMPLETED, provision(swap, admin, f.ann(), f.bob()));
+ assertEquals(Set.of(f.bob().getId()), teamMemberIds(f.project(), "Alpha"));
+ assertEquals(Set.of(f.ann().getId()), teamMemberIds(f.project(), "Beta"));
+ }
+
+ @Test
+ void attachingProvisionedTeamToSecondProjectCompletes() {
+ Fixture f = enrolledFixture();
+ User admin = admin();
+ Project second = secondProject(f);
+ assertEquals(ServerOperationStatus.COMPLETED, provision(registerTeam(f, f.ann(), f.bob()), admin, f.ann(), f.bob()));
+
+ UUID attach = studentTeamService.attachToProject(f.ann().getId(), f.project().getCourseId(),
+ second.getId(), List.of(f.bob().getId()));
+
+ assertEquals(ServerOperationStatus.COMPLETED, provision(attach, admin, f.ann(), f.bob()));
+ Set<UUID> team = Set.of(f.ann().getId(), f.bob().getId());
+ assertEquals(team, teamMemberIds(second, f.ann().getUsername()));
+ assertEquals(team, teamMemberIds(f.project(), f.ann().getUsername()),
+ "attachment must not detach the original project");
+ }
+
+ /** Two DIFFERENT student teams claiming one member must still be refused. */
+ @Test
+ void memberOfAnotherStudentTeamIsStillRejected() {
+ Fixture f = enrolledFixture();
+ User admin = admin();
+ UUID annTeam = registerTeam(f, f.ann(), f.bob());
+ serverOperationService.approve(annTeam, admin.getId());
+ // APPROVED-but-unexecuted reservations are TSM-03. It is currently possible
+ // to queue cara's request before ann's feedback; the guard must catch it.
+ UUID caraTeam = registerTeam(f, f.cara(), f.bob());
+ serverOperationService.approve(caraTeam, admin.getId());
+ serverOperationService.reportExecutionFeedback(annTeam, true, "ok",
+ List.of(f.ann().getUsername(), f.bob().getUsername()));
+ assertEquals(ServerOperationStatus.COMPLETED,
+ serverOperationRepository.findById(annTeam).orElseThrow().getStatus());
+
+ serverOperationService.reportExecutionFeedback(caraTeam, true, "ok",
+ List.of(f.cara().getUsername(), f.bob().getUsername()));
+
+ ServerOperation rejected = serverOperationRepository.findById(caraTeam).orElseThrow();
+ assertEquals(ServerOperationStatus.FAILED, rejected.getStatus());
+ assertEquals("operation.skipped.memberAlreadyTeamed", rejected.getExecutionResult());
+ assertEquals(Set.of(f.ann().getId(), f.bob().getId()), memberIds(f.project().getId()));
+ }
+
+ @Test
+ void teacherImportTakingMemberFromOmittedTeamIsRejected() {
+ Fixture f = enrolledFixture();
+ User admin = admin();
+ assertEquals(ServerOperationStatus.COMPLETED,
+ provision(teacherImport(f, csv("Alpha", f.ann(), "Beta", f.bob())), admin, f.ann(), f.bob()));
+
+ UUID take = teacherImport(f, csv("Alpha", f.ann(), "Alpha", f.bob()));
+
+ assertEquals(ServerOperationStatus.FAILED, provision(take, admin, f.ann(), f.bob()));
+ assertEquals(Set.of(f.ann().getId()), teamMemberIds(f.project(), "Alpha"));
+ assertEquals(Set.of(f.bob().getId()), teamMemberIds(f.project(), "Beta"));
+ }
+
+ /** A same-name team elsewhere must not mask a conflicting target membership. */
+ @Test
+ void attachIsRejectedWhenMemberIsOnDifferentTeamInTargetProject() {
+ Fixture f = enrolledFixture();
+ User admin = admin();
+ Project second = secondProject(f);
+ assertEquals(ServerOperationStatus.COMPLETED, provision(registerTeam(f, f.ann(), f.bob()), admin, f.ann(), f.bob()));
+ seedTeam(second, "Beta", f.bob());
+
+ UUID attach = studentTeamService.attachToProject(f.ann().getId(), f.project().getCourseId(),
+ second.getId(), List.of(f.bob().getId()));
+
+ assertEquals(ServerOperationStatus.FAILED, provision(attach, admin, f.ann(), f.bob()));
+ assertEquals(Set.of(f.bob().getId()), teamMemberIds(second, "Beta"));
+ }
+
+ @Test
+ void teacherCanApplySameTeamNamesToSecondProject() {
+ Fixture f = enrolledFixture();
+ User admin = admin();
+ assertEquals(ServerOperationStatus.COMPLETED,
+ provision(teacherImport(f, csv("Alpha", f.ann(), "Beta", f.bob())), admin, f.ann(), f.bob()));
+ Project second = secondProject(f);
+ Fixture target = new Fixture(f.teacher(), second, f.ann(), f.bob(), f.cara());
+
+ assertEquals(ServerOperationStatus.COMPLETED,
+ provision(teacherImport(target, csv("Alpha", f.ann(), "Beta", f.bob())), admin, f.ann(), f.bob()));
+ assertEquals(Set.of(f.ann().getId()), teamMemberIds(second, "Alpha"));
+ assertEquals(Set.of(f.bob().getId()), teamMemberIds(second, "Beta"));
+ assertEquals(Set.of(f.ann().getId(), f.bob().getId()), memberIds(f.project().getId()));
+ }
+
+ /** Another project's Alpha is exempt only for an Alpha row, not every row
+  * merely because some OTHER student in this payload targets Alpha. */
+ @Test
+ void crossProjectExemptionUsesEachStudentsDestinationNotAllPayloadNames() {
+ Fixture f = enrolledFixture();
+ User admin = admin();
+ seedTeam(f.project(), "Alpha", f.ann());
+ seedTeam(f.project(), "Beta", f.bob());
+ Project second = secondProject(f);
+ Fixture target = new Fixture(f.teacher(), second, f.ann(), f.bob(), f.cara());
+
+ UUID swapped = teacherImport(target, csv("Beta", f.ann(), "Alpha", f.bob()));
+
+ assertEquals(ServerOperationStatus.FAILED, provision(swapped, admin, f.ann(), f.bob()));
+ assertEquals(Set.of(), memberIds(second.getId()));
+ assertEquals(Set.of(f.ann().getId()), teamMemberIds(f.project(), "Alpha"));
+ }
+
+ @Test
+ void membershipInAnotherCourseDoesNotBlockImport() {
+ Fixture source = fixture();
+ seedTeam(source.project(), "Other team", source.ann());
+ Fixture f = fixture();
+ User admin = admin();
+
+ UUID imported = teacherImport(f, csv("Alpha", source.ann(), "Beta", f.bob()));
+
+ assertEquals(ServerOperationStatus.COMPLETED, provision(imported, admin, source.ann(), f.bob()));
+ assertEquals(Set.of(source.ann().getId()), teamMemberIds(source.project(), "Other team"));
+ assertEquals(Set.of(source.ann().getId()), teamMemberIds(f.project(), "Alpha"));
+ }
+
+ private User admin() {
+ return saveUser(UserRole.ADMIN, "admin-" + UUID.randomUUID(), null);
+ }
+
+ private Fixture enrolledFixture() {
+ Fixture f = fixture();
+ for (User student : List.of(f.ann(), f.bob(), f.cara())) {
+ enrollmentRepository.save(new Enrollment(f.project().getCourseId(), student.getId()));
+ }
+ return f;
+ }
+
+ private Project secondProject(Fixture f) {
+ return projectRepository.save(new Project(f.project().getCourseId(), "Second project", "TEAM",
+ Instant.now().plus(45, ChronoUnit.DAYS)));
+ }
+
+ private UUID registerTeam(Fixture f, User owner, User... others) {
+ return studentTeamService.registerTeam(owner.getId(), f.project().getCourseId(), f.project().getId(),
+ java.util.Arrays.stream(others).map(User::getId).toList());
+ }
+
+ private ServerOperationStatus provision(UUID operationId, User admin, User... confirmed) {
+ serverOperationService.approve(operationId, admin.getId());
+ serverOperationService.reportExecutionFeedback(operationId, true, "client applied",
+ java.util.Arrays.stream(confirmed).map(User::getUsername).toList());
+ return serverOperationRepository.findById(operationId).orElseThrow().getStatus();
+ }
+
+ private UUID teacherImport(Fixture f, String csv) {
+ Set<UUID> before = serverOperationRepository.findByRequestedByOrderByCreatedAtDesc(f.teacher().getId())
+ .stream().map(ServerOperation::getId).collect(Collectors.toSet());
+ teamImportService.requestImport(f.project().getId(), f.teacher().getId(),
+ new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
+ return serverOperationRepository.findByRequestedByOrderByCreatedAtDesc(f.teacher().getId()).stream()
+ .map(ServerOperation::getId).filter(id -> !before.contains(id)).findFirst().orElseThrow();
+ }
+
+ private static String csv(String team1, User student1, String team2, User student2) {
+ return "team_name,admission_number\n" + team1 + "," + student1.getAdmissionNumber() + "\n"
+ + team2 + "," + student2.getAdmissionNumber() + "\n";
  }
 
  private cz.fit.tsm.dto.StudentImportResultResponse execute(Fixture f,

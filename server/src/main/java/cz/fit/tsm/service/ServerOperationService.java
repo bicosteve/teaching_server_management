@@ -244,29 +244,22 @@ public class ServerOperationService {
 							.map(ServerOperationProject::getProjectId)
 							.orElseThrow(() -> new IllegalStateException(
 									"IMPORT_TEAMS operation " + operationId + " has no linked project"));
-					// Approval-time race resolver: "one team per student per course" is
-					// enforced best-effort at request time, so two PENDING team ops can
-					// each claim the same member. Resolve the collision HERE, when this op
-					// is executed: if any member this op would provision is ALREADY on a
-					// real (earlier-approved) team in the same course, reject this op rather
-					// than double-assign. Mirrors the archived-course short-circuit above.
+					// Feedback-time conflict guard: updates may retain the same team or
+					// replace named teams on this project, but cannot claim a student
+					// assigned to a different logical team elsewhere in the course.
 					UUID courseId = projectRepository.findById(projectId)
 							.map(Project::getCourseId)
 							.orElse(null);
 					// A missing project means we cannot resolve the course — skip the guard
 					// and fall through to the normal execute rather than block the op.
 					if (courseId != null) {
-						Set<UUID> alreadyProvisioned = studentTeamQuery.provisionedStudentIds(courseId);
-						boolean conflict = TeamImportPayload.decodeRows(operation.getPayload()).stream()
-								.map(row -> userRepository.findByAdmissionNumber(row.admissionNumber())
-										.map(User::getId)
-										.orElse(null))
-								.anyMatch(studentId -> studentId != null && alreadyProvisioned.contains(studentId));
+						boolean conflict = studentTeamQuery.hasProvisionedTeamConflict(courseId, projectId,
+								TeamImportPayload.decodeRows(operation.getPayload()));
 						if (conflict) {
 							operation.markFailed("operation.skipped.memberAlreadyTeamed");
 							serverOperationRepository.save(operation);
 							log.warn("reportExecutionFeedback: skipped team op={} — a member is already "
-									+ "provisioned on an earlier-approved team in course={}", operationId, courseId);
+									+ "on a different provisioned team in course={}", operationId, courseId);
 							return get(operationId);
 						}
 					}

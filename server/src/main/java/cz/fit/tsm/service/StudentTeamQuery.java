@@ -2,9 +2,11 @@ package cz.fit.tsm.service;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -78,8 +80,7 @@ public class StudentTeamQuery {
 
 	/**
 	 * The students in the course who are on a <em>provisioned</em> team only
-	 * (ignores pending operations). Used by the approval-time race resolver so a
-	 * student can be on at most one real team.
+	 * (ignores pending operations). Contributes to {@link #teamedStudentIds}.
 	 */
 	public Set<UUID> provisionedStudentIds(UUID courseId) {
 		Set<UUID> result = new LinkedHashSet<>();
@@ -89,6 +90,50 @@ public class StudentTeamQuery {
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Whether an import would assign a student to a different logical team in
+	 * this course. On the target project, every team named in the payload is
+	 * replaced, so those memberships do not conflict. On other projects, only
+	 * the same name as that student's destination represents the same team.
+	 *
+	 * <p>Check each membership independently: an exempt membership must never
+	 * hide a conflicting membership for the same student on another project.
+	 * Like the existing guard this considers all decoded rows, not just client
+	 * confirmations. It is a feedback-time check, not concurrency control.
+	 */
+	public boolean hasProvisionedTeamConflict(UUID courseId, UUID targetProjectId, List<ParsedTeamRow> rows) {
+		Map<UUID, Set<String>> destinations = new HashMap<>();
+		Set<String> replacedNames = new LinkedHashSet<>();
+		for (ParsedTeamRow row : rows) {
+			replacedNames.add(row.teamName());
+			userRepository.findByAdmissionNumber(row.admissionNumber()).ifPresent(user ->
+					destinations.computeIfAbsent(user.getId(), ignored -> new LinkedHashSet<>()).add(row.teamName()));
+		}
+		if (destinations.isEmpty()) {
+			return false;
+		}
+		for (UUID projectId : courseProjectIds(courseId)) {
+			Map<UUID, String> namesById = teamRepository.findByProjectId(projectId).stream()
+					.collect(Collectors.toMap(Team::getId, Team::getName));
+			for (TeamMembership membership : teamMembershipRepository.findByProjectId(projectId)) {
+				Set<String> desiredNames = destinations.get(membership.getStudentId());
+				if (desiredNames == null) {
+					continue;
+				}
+				String existingName = namesById.get(membership.getTeamId());
+				if (projectId.equals(targetProjectId)) {
+					if (!replacedNames.contains(existingName)) {
+						return true;
+					}
+				}
+				else if (desiredNames.stream().anyMatch(name -> !Objects.equals(name, existingName))) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/**
