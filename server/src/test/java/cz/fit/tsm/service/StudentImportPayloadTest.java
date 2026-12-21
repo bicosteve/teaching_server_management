@@ -75,7 +75,8 @@ class StudentImportPayloadTest {
 				UUID.randomUUID());
 
 		ServerOperationResponse response = ServerOperationResponse.from(
-				op, "Requester Name", "Approver Name", "Software Engineering", "2024/2025", null, null, null, null, null);
+				op, "Requester Name", "Approver Name", "Software Engineering", "2024/2025", null, null, null, null, null,
+				null);
 
 		Object provisioning = response.payload().get("provisioning");
 		assertNotNull(provisioning, "provisioning key must be present for IMPORT_STUDENTS");
@@ -118,7 +119,7 @@ class StudentImportPayloadTest {
 
   ServerOperationResponse response = ServerOperationResponse.from(
    deleteOp, "Requester", "Approver", "Course", "2024/2025", null,
-   Map.of("logins", List.of("l1", "l2")), null, null, null);
+   Map.of("logins", List.of("l1", "l2")), null, null, null, null);
 
   Object provisioning = response.payload().get("provisioning");
   assertNotNull(provisioning, "provisioning key must be present for DELETE_STUDENTS");

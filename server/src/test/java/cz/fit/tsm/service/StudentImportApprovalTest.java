@@ -212,7 +212,9 @@ class StudentImportApprovalTest {
 				org.mockito.Mockito.mock(StudentEmailService.class),
 				org.mockito.Mockito.mock(CourseArchiveView.class),
 				org.mockito.Mockito.mock(PasswordResetTokenService.class),
-				org.mockito.Mockito.mock(SshRecoveryEmailService.class));
+				org.mockito.Mockito.mock(SshRecoveryEmailService.class),
+				org.mockito.Mockito.mock(StudentProvisioningService.class),
+				org.mockito.Mockito.mock(StudentProvisioningView.class));
 
 		svc.approve(opId, adminId);
 

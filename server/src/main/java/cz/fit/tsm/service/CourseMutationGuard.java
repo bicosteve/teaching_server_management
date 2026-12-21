@@ -75,7 +75,7 @@ public class CourseMutationGuard {
 		}
 	}
 
-	private boolean hasInFlightArchiveOp(UUID courseId) {
+	public boolean hasInFlightArchiveOp(UUID courseId) {
 		return operationCourseRepository.findAllByCourseId(courseId).stream()
 				.map(ServerOperationCourse::getOperationId)
 				.map(operationRepository::findById)

@@ -65,6 +65,8 @@ public class ServerOperationService {
 	private final StudentEmailService studentEmailService;
 	private final PasswordResetTokenService passwordResetTokenService;
 	private final SshRecoveryEmailService sshRecoveryEmailService;
+	private final StudentProvisioningService studentProvisioningService;
+	private final StudentProvisioningView studentProvisioningView;
 
 	public ServerOperationService(ServerOperationRepository serverOperationRepository,
 			ServerOperationCourseRepository serverOperationCourseRepository,
@@ -84,7 +86,9 @@ public class ServerOperationService {
 			StudentEmailService studentEmailService,
 			CourseArchiveView courseArchiveView,
 			PasswordResetTokenService passwordResetTokenService,
-			SshRecoveryEmailService sshRecoveryEmailService) {
+			SshRecoveryEmailService sshRecoveryEmailService,
+			StudentProvisioningService studentProvisioningService,
+			StudentProvisioningView studentProvisioningView) {
 		this.serverOperationRepository = serverOperationRepository;
 		this.serverOperationCourseRepository = serverOperationCourseRepository;
 		this.serverOperationProjectRepository = serverOperationProjectRepository;
@@ -104,6 +108,8 @@ public class ServerOperationService {
 		this.courseArchiveView = courseArchiveView;
 		this.passwordResetTokenService = passwordResetTokenService;
 		this.sshRecoveryEmailService = sshRecoveryEmailService;
+		this.studentProvisioningService = studentProvisioningService;
+		this.studentProvisioningView = studentProvisioningView;
 	}
 
 	@Transactional(readOnly = true)
@@ -182,12 +188,23 @@ public class ServerOperationService {
 		return type != ServerOperationType.PROVISION_FOLDERS
 				&& type != ServerOperationType.SCAN_SUBMISSIONS
 				&& type != ServerOperationType.ARCHIVE_COURSE
-				&& type != ServerOperationType.UNARCHIVE_COURSE;
+				&& type != ServerOperationType.UNARCHIVE_COURSE
+				&& type != ServerOperationType.PROVISION_STUDENTS;
 	}
 
 	@Transactional
 	public ServerOperationResponse reportExecutionFeedback(UUID operationId, boolean success, String executionResult, List<String> provisionedLogins) {
 		ServerOperation operation = require(operationId);
+		if (operation.getType() == ServerOperationType.PROVISION_STUDENTS) {
+			studentProvisioningService.applyFeedback(operationId, success, executionResult, provisionedLogins);
+			ServerOperation updated = require(operationId);
+			if (updated.isCompleted()) {
+				auditService.record(updated.getApprovedBy(), auditAction("CONFIRMED", updated));
+			}
+			log.info("reportExecutionFeedback: op={} success={} type={}", operationId, success,
+					updated.getType());
+			return get(operationId);
+		}
 		assertApproved(operation);
 		String result = blankToNull(executionResult);
 		// F12 feedback-time read-only guard (Review Focus #3): a mutating op that was
@@ -530,6 +547,7 @@ public class ServerOperationService {
 		Map<UUID, Map<String, Object>> folderProvisioning = loadFolderProvisioning(operations);
 		Map<UUID, Map<String, Object>> submissionScan = loadSubmissionScan(operations);
 		Map<UUID, Map<String, Object>> archiveProvisioning = loadArchiveProvisioning(operations);
+		Map<UUID, Map<String, Object>> studentProvisioning = loadStudentProvisioning(operations);
 		return operations.stream()
 				.map(op -> ServerOperationResponse.from(
 						op,
@@ -541,7 +559,8 @@ public class ServerOperationService {
 						deletionProvisioning.get(op.getId()),
 						folderProvisioning.get(op.getId()),
 						submissionScan.get(op.getId()),
-						archiveProvisioning.get(op.getId())))
+						archiveProvisioning.get(op.getId()),
+						studentProvisioning.get(op.getId())))
 				.toList();
 	}
 
@@ -770,6 +789,39 @@ public class ServerOperationService {
 				continue;
 			}
 			Map<String, Object> block = courseArchiveView.build(courseId);
+			if (block != null) {
+				result.put(op.getId(), block);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Resolves the PROVISION_STUDENTS provisioning block per operation LIVE from
+	 * the DB (course-linked), delegating the fixed-target eligibility filtering to
+	 * {@link StudentProvisioningView}. The payload stays immutable; the block is
+	 * never persisted.
+	 */
+	private Map<UUID, Map<String, Object>> loadStudentProvisioning(Collection<ServerOperation> operations) {
+		List<ServerOperation> provisioningOps = operations.stream()
+				.filter(op -> op.getType() == ServerOperationType.PROVISION_STUDENTS)
+				.toList();
+		if (provisioningOps.isEmpty()) {
+			return Map.of();
+		}
+		Map<UUID, UUID> courseByOperation = serverOperationCourseRepository
+				.findAllByOperationIdIn(provisioningOps.stream().map(ServerOperation::getId).toList()).stream()
+				.collect(Collectors.toMap(
+						ServerOperationCourse::getOperationId,
+						ServerOperationCourse::getCourseId,
+						(left, right) -> left));
+		Map<UUID, Map<String, Object>> result = new java.util.LinkedHashMap<>();
+		for (ServerOperation op : provisioningOps) {
+			UUID courseId = courseByOperation.get(op.getId());
+			if (courseId == null) {
+				continue;
+			}
+			Map<String, Object> block = studentProvisioningView.build(courseId, op.getPayload());
 			if (block != null) {
 				result.put(op.getId(), block);
 			}
