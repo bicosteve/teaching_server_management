@@ -401,3 +401,34 @@ def test_provision_students_missing_course_group_fails_closed() -> None:
             run_command=_command_fake({"student_a": 2}, group_rc=1),
             run_sudo=Mock(return_value=None),
         )
+
+
+def test_ui_run_checked_posts_provision_students_feedback() -> None:
+    """Cross-layer check: App.run_checked executes PROVISION_STUDENTS via dispatcher and posts feedback.
+
+    Note: PROV-03's general backend-status-response UI limitation remains unfixed here.
+    """
+    app = App("http://localhost:8080")
+    op = {
+        "id": "op-prov-1",
+        "type": "PROVISION_STUDENTS",
+        "target": "Intro to Python",
+        "payload": _provision_params([{"login": "student_a"}]),
+    }
+    app.state.operations = [op]
+    app.state.checked = {"op-prov-1"}
+
+    client = Mock()
+    client.list_approved_operations.return_value = []
+    client.report_execution_feedback.return_value = {"status": "COMPLETED"}
+
+    with (
+        patch("ui.app.ask_password", return_value="pw"),
+        patch("operations.handlers.students.run_command", side_effect=_command_fake({"student_a": 2})),
+        patch("operations.handlers.students.run_sudo", return_value=None),
+    ):
+        app.run_checked(client)
+
+    assert client.report_execution_feedback.call_args.kwargs["success"] is True
+    assert client.report_execution_feedback.call_args.kwargs["provisioned_logins"] == ["student_a"]
+    assert "Ran 1 operation(s) successfully" in app.state.status

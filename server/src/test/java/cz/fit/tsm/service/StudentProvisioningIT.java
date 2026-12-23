@@ -22,7 +22,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -87,6 +93,7 @@ import cz.fit.tsm.service.StudentProvisioningPayload.Target;
 class StudentProvisioningIT {
 
     @Autowired private StudentImportService studentImportService;
+    @Autowired private StudentProvisioningService studentProvisioningService;
     @Autowired private ServerOperationService serverOperationService;
     @Autowired private StudentCsvParser csvParser;
     @Autowired private UserRepository userRepository;
@@ -336,6 +343,260 @@ class StudentProvisioningIT {
         assertEquals(login, downloadable.getFirst().login());
         assertThrows(org.springframework.web.server.ResponseStatusException.class, () ->
                 studentImportService.latestCredentialImportOperationId(f.course().getId(), UUID.randomUUID()));
+    }
+
+    @Test
+    void lifecycleRecoveryAndOSWorkDoNotTouchWebEntitiesOrCredentials() {
+        Fixture f = fixture();
+        String loginA = "it-lc-a-" + f.run();
+        String loginB = "it-lc-b-" + f.run();
+
+        StudentImportService.ImportExecutionResult register = studentImportService.enrollNow(
+                f.course().getId(), f.teacher().getId(), csv(loginA, loginB, f));
+        UUID provisioningId = register.response().provisioningOperationId();
+        assertNotNull(provisioningId);
+
+        User userA = userRepository.findByUsername(loginA).orElseThrow();
+        User userB = userRepository.findByUsername(loginB).orElseThrow();
+        String pwdA = userA.getPasswordHash();
+        String pwdB = userB.getPasswordHash();
+        List<IssuedCredential> origCredentials = studentImportService.credentialsFor(
+                f.course().getId(), f.teacher().getId());
+        assertEquals(2, origCredentials.size());
+        Course origCourse = courseRepository.findById(f.course().getId()).orElseThrow();
+        assertEquals(CourseStatus.SYNCED, origCourse.getStatus());
+
+        User admin = userRepository.save(new User("IT", "Admin", "it-admin-lc-" + f.run() + "@tsm.test",
+                "not-used", UserRole.ADMIN, "it-admin-lc-" + f.run(), UserStatus.ACTIVE));
+
+        // 1. Partial/zero failure on initial OS operation
+        serverOperationService.approve(provisioningId, admin.getId());
+        studentProvisioningService.applyFeedback(provisioningId, false, "usermod failed", List.of(loginA));
+        ServerOperation op1 = serverOperationRepository.findById(provisioningId).orElseThrow();
+        assertEquals(ServerOperationStatus.FAILED, op1.getStatus());
+
+        // 2. Fresh recovery request
+        ServerOperation recoveryOp = studentProvisioningService.requestRecovery(
+                f.course().getId(), f.teacher().getId());
+        assertEquals(ServerOperationType.PROVISION_STUDENTS, recoveryOp.getType());
+        assertEquals(ServerOperationStatus.PENDING, recoveryOp.getStatus());
+
+        // 3. Approval and complete execution of recovery request
+        serverOperationService.approve(recoveryOp.getId(), admin.getId());
+        studentProvisioningService.applyFeedback(recoveryOp.getId(), true, "recovered 2/2", List.of(loginA, loginB));
+        ServerOperation op2 = serverOperationRepository.findById(recoveryOp.getId()).orElseThrow();
+        assertEquals(ServerOperationStatus.COMPLETED, op2.getStatus());
+
+        // Assert web entities, passwords, credentials, tokens, course status remain completely unchanged
+        User freshA = userRepository.findByUsername(loginA).orElseThrow();
+        User freshB = userRepository.findByUsername(loginB).orElseThrow();
+        assertEquals(pwdA, freshA.getPasswordHash());
+        assertEquals(pwdB, freshB.getPasswordHash());
+        assertEquals(2, count("select count(*) from enrollments where course_id = ?", f.course().getId()));
+        assertEquals(2, count("select count(*) from password_reset_tokens t join users u on u.id = t.user_id where u.email in (?, ?)",
+                freshA.getEmail(), freshB.getEmail()));
+        List<IssuedCredential> freshCredentials = studentImportService.credentialsFor(
+                f.course().getId(), f.teacher().getId());
+        assertEquals(origCredentials, freshCredentials);
+        assertEquals(CourseStatus.SYNCED, courseRepository.findById(f.course().getId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void historicalWebOnlyRegistrationsRecoverWithoutReuploadingCsv() {
+        Fixture f = fixture();
+        String login = "it-hist-" + f.run();
+        StudentImportService.ImportExecutionResult register = studentImportService.enrollNow(
+                f.course().getId(), f.teacher().getId(), csv(login, f));
+
+        // Mark initial queued provisioning operation COMPLETED so the course has no in-flight OS operation
+        UUID initialProvId = register.response().provisioningOperationId();
+        assertNotNull(initialProvId);
+        ServerOperation initialProv = serverOperationRepository.findById(initialProvId).orElseThrow();
+        initialProv.markCompleted("{\"kind\":\"student_provisioning\",\"version\":1,\"completed\":true}");
+        serverOperationRepository.save(initialProv);
+
+        ServerOperation recovery = studentProvisioningService.requestRecovery(
+                f.course().getId(), f.teacher().getId());
+
+        assertNotNull(recovery.getId());
+        assertEquals(ServerOperationType.PROVISION_STUDENTS, recovery.getType());
+        assertEquals(ServerOperationStatus.PENDING, recovery.getStatus());
+        List<Target> targets = StudentProvisioningPayload.decode(recovery.getPayload());
+        assertEquals(1, targets.size());
+        assertEquals(login, targets.getFirst().login());
+    }
+
+    @Test
+    void recoveryRejectsAllIneligibleRosterAndHandlesPostPollRosterChangesAndForgedConfirmations() {
+        Fixture f = fixture();
+        String login = "it-elig-" + f.run();
+        studentImportService.enrollNow(f.course().getId(), f.teacher().getId(), csv(login, f));
+
+        // Clear initial in-flight provisioning op
+        List<ServerOperationCourse> links = serverOperationCourseRepository.findAllByCourseId(f.course().getId());
+        for (ServerOperationCourse link : links) {
+            ServerOperation op = serverOperationRepository.findById(link.getOperationId()).orElseThrow();
+            if (op.getType() == ServerOperationType.PROVISION_STUDENTS) {
+                op.markFailed("cleared for test");
+                serverOperationRepository.save(op);
+            }
+        }
+
+        // 1. Mark student INACTIVE -> requestRecovery rejected
+        User student = userRepository.findByUsername(login).orElseThrow();
+        jdbcTemplate.update("update users set status = 'INACTIVE' where id = ?", student.getId());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () ->
+                studentProvisioningService.requestRecovery(f.course().getId(), f.teacher().getId()));
+
+        // Restore student to ACTIVE and request recovery
+        jdbcTemplate.update("update users set status = 'ACTIVE' where id = ?", student.getId());
+        ServerOperation recovery = studentProvisioningService.requestRecovery(
+                f.course().getId(), f.teacher().getId());
+        User admin = userRepository.save(new User("IT", "Admin", "it-admin-el-" + f.run() + "@tsm.test",
+                "not-used", UserRole.ADMIN, "it-admin-el-" + f.run(), UserStatus.ACTIVE));
+        serverOperationService.approve(recovery.getId(), admin.getId());
+
+        // 2. Post-poll status change to INACTIVE before feedback -> no_work execution completes cleanly with no_work: true
+        jdbcTemplate.update("update users set status = 'INACTIVE' where id = ?", student.getId());
+        studentProvisioningService.applyFeedback(recovery.getId(), true, "ok", List.of(login));
+        ServerOperation completedOp = serverOperationRepository.findById(recovery.getId()).orElseThrow();
+        assertEquals(ServerOperationStatus.COMPLETED, completedOp.getStatus());
+        assertTrue(completedOp.getExecutionResult().contains("\"no_work\":true"));
+
+        // 3. Forged/unknown confirmation fails operation
+        jdbcTemplate.update("update users set status = 'ACTIVE' where id = ?", student.getId());
+        ServerOperation recovery2 = studentProvisioningService.requestRecovery(
+                f.course().getId(), f.teacher().getId());
+        serverOperationService.approve(recovery2.getId(), admin.getId());
+        studentProvisioningService.applyFeedback(recovery2.getId(), true, "ok", List.of("forged_login"));
+        assertEquals(ServerOperationStatus.FAILED,
+                serverOperationRepository.findById(recovery2.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void concurrentRecoveryRequestsYieldSingleInFlightOperation() throws Exception {
+        Fixture f = fixture();
+        String login = "it-conc-rec-" + f.run();
+        studentImportService.enrollNow(f.course().getId(), f.teacher().getId(), csv(login, f));
+
+        // Clear initial queued provisioning op from enrollNow so course has 0 in-flight
+        List<ServerOperationCourse> links = serverOperationCourseRepository.findAllByCourseId(f.course().getId());
+        for (ServerOperationCourse link : links) {
+            ServerOperation op = serverOperationRepository.findById(link.getOperationId()).orElseThrow();
+            if (op.getType() == ServerOperationType.PROVISION_STUDENTS) {
+                op.markFailed("cleared for test");
+                serverOperationRepository.save(op);
+            }
+        }
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicInteger successCount = new AtomicInteger(0);
+        AtomicInteger conflictCount = new AtomicInteger(0);
+
+        Runnable task = () -> {
+            try {
+                latch.await();
+                studentProvisioningService.requestRecovery(f.course().getId(), f.teacher().getId());
+                successCount.incrementAndGet();
+            } catch (org.springframework.web.server.ResponseStatusException ex) {
+                if (ex.getStatusCode().value() == 409) {
+                    conflictCount.incrementAndGet();
+                }
+            } catch (Exception ignored) {
+            }
+        };
+
+        CompletableFuture<Void> f1 = CompletableFuture.runAsync(task, executor);
+        CompletableFuture<Void> f2 = CompletableFuture.runAsync(task, executor);
+        latch.countDown();
+        CompletableFuture.allOf(f1, f2).get();
+        executor.shutdown();
+
+        assertEquals(1, successCount.get());
+        assertEquals(1, conflictCount.get());
+        assertEquals(1, count("select count(*) from server_operations o "
+                + "join server_operation_courses loc on loc.operation_id = o.id "
+                + "where loc.course_id = ? and o.type = 'PROVISION_STUDENTS' and o.status = 'PENDING'",
+                f.course().getId()));
+    }
+
+    @Test
+    void concurrentFeedbackCallsYieldSingleTerminalOutcome() throws Exception {
+        Fixture f = fixture();
+        String login = "it-conc-fb-" + f.run();
+        studentImportService.enrollNow(f.course().getId(), f.teacher().getId(), csv(login, f));
+
+        // Clear initial in-flight provisioning op from enrollNow so requestRecovery succeeds
+        List<ServerOperationCourse> links = serverOperationCourseRepository.findAllByCourseId(f.course().getId());
+        for (ServerOperationCourse link : links) {
+            ServerOperation op = serverOperationRepository.findById(link.getOperationId()).orElseThrow();
+            if (op.getType() == ServerOperationType.PROVISION_STUDENTS) {
+                op.markFailed("cleared for test");
+                serverOperationRepository.save(op);
+            }
+        }
+
+        ServerOperation recovery = studentProvisioningService.requestRecovery(
+                f.course().getId(), f.teacher().getId());
+        User admin = userRepository.save(new User("IT", "Admin", "it-admin-fb-" + f.run() + "@tsm.test",
+                "not-used", UserRole.ADMIN, "it-admin-fb-" + f.run(), UserStatus.ACTIVE));
+        serverOperationService.approve(recovery.getId(), admin.getId());
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicInteger successCount = new AtomicInteger(0);
+        AtomicInteger conflictCount = new AtomicInteger(0);
+
+        Runnable task = () -> {
+            try {
+                latch.await();
+                studentProvisioningService.applyFeedback(recovery.getId(), true, "ok", List.of(login));
+                successCount.incrementAndGet();
+            } catch (org.springframework.web.server.ResponseStatusException ex) {
+                if (ex.getStatusCode().value() == 409) {
+                    conflictCount.incrementAndGet();
+                }
+            } catch (Exception ignored) {
+            }
+        };
+
+        CompletableFuture<Void> f1 = CompletableFuture.runAsync(task, executor);
+        CompletableFuture<Void> f2 = CompletableFuture.runAsync(task, executor);
+        latch.countDown();
+        CompletableFuture.allOf(f1, f2).get();
+        executor.shutdown();
+
+        assertEquals(1, successCount.get());
+        assertEquals(1, conflictCount.get());
+        ServerOperation op = serverOperationRepository.findById(recovery.getId()).orElseThrow();
+        assertEquals(ServerOperationStatus.COMPLETED, op.getStatus());
+    }
+
+    @Test
+    void repeatedLegacyFeedbackIsRejectedAndSchedulesNoSecondEmail() {
+        Fixture f = fixture();
+        String login = "it-rep-leg-" + f.run();
+        String email = login + "@students.tsm.test";
+        String body = "first_name,last_name,admission_number,school_email,since_when\n"
+                + "Legacy,Student,IT-RL-" + f.run() + "," + email + ",2024\n";
+        ParsedStudentCsv parsed = csvParser.parse(new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)));
+
+        ServerOperation pending = serverOperationRepository.save(new ServerOperation(
+                ServerOperationType.IMPORT_STUDENTS, StudentImportPayload.encode(parsed),
+                ServerOperationStatus.PENDING, f.teacher().getId()));
+        User admin = userRepository.save(new User("IT", "Admin", "it-admin-rl-" + f.run() + "@tsm.test",
+                "not-used", UserRole.ADMIN, "it-admin-rl-" + f.run(), UserStatus.ACTIVE));
+        pending.markApproved(admin.getId());
+        ServerOperation legacyOp = serverOperationRepository.save(pending);
+        serverOperationCourseRepository.save(new ServerOperationCourse(legacyOp.getId(), f.course().getId()));
+
+        serverOperationService.reportExecutionFeedback(legacyOp.getId(), true, "ok", List.of(login));
+        verify(mailSender, times(1)).send(any(SimpleMailMessage.class));
+
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () ->
+                serverOperationService.reportExecutionFeedback(legacyOp.getId(), true, "ok", List.of(login)));
+        verify(mailSender, times(1)).send(any(SimpleMailMessage.class));
     }
 
     private Fixture fixture() {
