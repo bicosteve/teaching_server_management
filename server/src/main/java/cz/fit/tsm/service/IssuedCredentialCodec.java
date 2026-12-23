@@ -8,9 +8,11 @@ import java.util.List;
 import cz.fit.tsm.dto.IssuedCredential;
 
 /**
- * Encodes the set-password credentials issued by an approved import into the
- * operation's {@code execution_result} column, and decodes them back for the
- * teacher's download. Each credential is a {@code login} + set-password URL;
+ * Encodes the set-password credentials issued by a clean completed import into
+ * the operation's {@code execution_result} column in the compatible line format.
+ * Failed legacy imports with credentials use
+ * {@link StudentImportExecutionResultCodec}, which also reads this line format.
+ * Each credential is a {@code login} + set-password URL;
  * fields are Base64-encoded so a comma or newline in a value never corrupts the
  * line-based format. The encoded blob contains links, never passwords.
  */

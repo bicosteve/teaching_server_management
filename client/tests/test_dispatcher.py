@@ -21,3 +21,8 @@ def test_routes_archive_course():
     dispatcher = OperationDispatcher()
     assert isinstance(dispatcher.handlers["ARCHIVE_COURSE"], ArchiveCourseHandler)
     assert isinstance(dispatcher.handlers["UNARCHIVE_COURSE"], UnarchiveCourseHandler)
+
+
+def test_routes_provision_students():
+    dispatcher = OperationDispatcher()
+    assert "PROVISION_STUDENTS" in dispatcher.handlers

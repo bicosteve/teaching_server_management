@@ -1,6 +1,8 @@
 package cz.fit.tsm.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -13,7 +15,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.time.Instant;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+import cz.fit.tsm.model.Course;
+import cz.fit.tsm.model.CourseStatus;
+import cz.fit.tsm.model.ServerOperationCourse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -21,6 +30,8 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import cz.fit.tsm.dto.ImportOutcome;
+import cz.fit.tsm.dto.IssuedCredential;
+import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.model.PasswordResetToken;
 import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationStatus;
@@ -59,6 +70,8 @@ class StudentImportApprovalTest {
 	private PasswordResetTokenService tokenService;
 	private StudentImportDiffService diffService;
 	private UserRepository userRepositoryForApproval;
+	private CourseRepository courseRepository;
+	private ServerOperationRepository operationRepository;
 	private StudentImportService service;
 
 	@BeforeEach
@@ -70,6 +83,8 @@ class StudentImportApprovalTest {
 		tokenService = Mockito.mock(PasswordResetTokenService.class);
 		diffService = Mockito.mock(StudentImportDiffService.class);
 		userRepositoryForApproval = Mockito.mock(UserRepository.class);
+		courseRepository = Mockito.mock(CourseRepository.class);
+		operationRepository = Mockito.mock(ServerOperationRepository.class);
 
 		when(userRepository.findByAdmissionNumber(anyString())).thenReturn(Optional.empty());
 		when(userRepository.findByEmail(anyString())).thenReturn(Optional.empty());
@@ -86,14 +101,16 @@ class StudentImportApprovalTest {
 		StudentRowImporter rowImporter = new StudentRowImporter(
 			userRepository, enrollmentRepository, passwordEncoder, tokenService,
 			new org.springframework.mock.env.MockEnvironment());
-		service = new StudentImportService(rowImporter, Mockito.mock(CourseRepository.class),
-			new StudentCsvParser(), Mockito.mock(ServerOperationRepository.class), operationCourseRepository,
+		service = new StudentImportService(rowImporter, courseRepository,
+			new StudentCsvParser(), operationRepository, operationCourseRepository,
 			diffService, userRepositoryForApproval,
 			enrollmentRepository,
 				org.mockito.Mockito.mock(CourseMutationGuard.class),
 				org.mockito.Mockito.mock(PendingOperationGuard.class),
 				org.mockito.Mockito.mock(StudentEmailService.class),
-				org.mockito.Mockito.mock(AuditService.class));
+				org.mockito.Mockito.mock(AuditService.class),
+				org.mockito.Mockito.mock(StudentProvisioningService.class),
+				org.mockito.Mockito.mock(jakarta.persistence.EntityManager.class));
 	}
 
 	private ServerOperation pendingImportOp(ParsedStudentCsv parsed) {
@@ -212,7 +229,9 @@ class StudentImportApprovalTest {
 				org.mockito.Mockito.mock(StudentEmailService.class),
 				org.mockito.Mockito.mock(CourseArchiveView.class),
 				org.mockito.Mockito.mock(PasswordResetTokenService.class),
-				org.mockito.Mockito.mock(SshRecoveryEmailService.class));
+				org.mockito.Mockito.mock(SshRecoveryEmailService.class),
+				org.mockito.Mockito.mock(StudentProvisioningService.class),
+				org.mockito.Mockito.mock(StudentProvisioningView.class));
 
 		svc.approve(opId, adminId);
 
@@ -438,4 +457,135 @@ class StudentImportApprovalTest {
 		verify(userRepositoryForApproval).save(argThat(u ->
 			"studentY".equals(u.getUsername()) && u.getStatus() == UserStatus.ACTIVE));
 	}
+	// ── Task 5: credential-bearing history selection and late reconciliation ──
+
+	private ServerOperation storedOperation(UUID opId, ServerOperationType type, String result, boolean failed,
+			UUID requestedBy, Instant executedAt) {
+		ServerOperation op = new ServerOperation(type, Map.of(), ServerOperationStatus.APPROVED, requestedBy);
+		setField(op, "id", opId);
+		if (failed) {
+			op.markFailed(result);
+		} else {
+			op.markCompleted(result);
+		}
+		setField(op, "executedAt", executedAt);
+		return op;
+	}
+
+	private void stubOwnedCourse(UUID teacherId) {
+		when(courseRepository.findByIdAndTeacherId(COURSE_ID, teacherId))
+			.thenReturn(Optional.of(new Course(teacherId, "C", "D", "2024", CourseStatus.APPROVED)));
+	}
+
+	private static void setField(Object target, String name, Object value) {
+		try {
+			java.lang.reflect.Field f = target.getClass().getDeclaredField(name);
+			f.setAccessible(true);
+			f.set(target, value);
+		} catch (ReflectiveOperationException e) {
+			throw new RuntimeException(e);
+		}
+	}
+
+	@Test
+	void failedLegacyEnvelope_roundTripsThroughOwnerDownloadAndEmailBatchSelection() {
+		UUID teacher = UUID.randomUUID();
+		UUID opId = UUID.randomUUID();
+		IssuedCredential cred = new IssuedCredential("ann", "https://set.example/reset?token=one");
+		StudentImportService.ImportExecutionResult failed = new StudentImportService.ImportExecutionResult(
+				new StudentImportResultResponse(1, 0, 0, 0, 1, List.of(
+						new cz.fit.tsm.dto.StudentImportRowOutcome(1, ImportOutcome.CREATED, "ok", "ann"),
+						new cz.fit.tsm.dto.StudentImportRowOutcome(2, ImportOutcome.ERROR, "emailTaken", "bob")), null),
+				List.of(cred), null);
+		ServerOperation op = storedOperation(opId, ServerOperationType.IMPORT_STUDENTS,
+				StudentImportExecutionResultCodec.encode(failed), true, teacher, Instant.parse("2026-01-01T00:00:00Z"));
+		when(operationCourseRepository.findAllByCourseId(COURSE_ID))
+				.thenReturn(List.of(new ServerOperationCourse(opId, COURSE_ID)));
+		when(operationRepository.findById(opId)).thenReturn(Optional.of(op));
+		stubOwnedCourse(teacher);
+
+		assertEquals(Optional.of(opId), service.latestCredentialImportOperationId(COURSE_ID, teacher));
+		assertEquals(List.of(cred), service.credentialsFor(COURSE_ID, teacher));
+	}
+
+	@Test
+	void newerFailedWithoutCredentialsOrOsOnlyOperation_doesNotMaskEarlierCredentialBatch() {
+		UUID teacher = UUID.randomUUID();
+		UUID credentialOpId = UUID.randomUUID();
+		UUID noCredentialOpId = UUID.randomUUID();
+		UUID osOnlyOpId = UUID.randomUUID();
+		IssuedCredential cred = new IssuedCredential("ann", "https://set.example/reset?token=one");
+		StudentImportService.ImportExecutionResult failed = new StudentImportService.ImportExecutionResult(
+				new StudentImportResultResponse(1, 0, 0, 0, 1, List.of(
+						new cz.fit.tsm.dto.StudentImportRowOutcome(1, ImportOutcome.CREATED, "ok", "ann")), null),
+				List.of(cred), null);
+		ServerOperation old = storedOperation(credentialOpId, ServerOperationType.IMPORT_STUDENTS,
+				StudentImportExecutionResultCodec.encode(failed), true, teacher, Instant.parse("2026-01-01T00:00:00Z"));
+		ServerOperation newerNoCreds = storedOperation(noCredentialOpId, ServerOperationType.IMPORT_STUDENTS,
+				"Import execution failed: boom", true, teacher, Instant.parse("2026-01-02T00:00:00Z"));
+		ServerOperation osOnly = storedOperation(osOnlyOpId, ServerOperationType.PROVISION_STUDENTS,
+				"{\"kind\":\"student_provisioning\",\"version\":1}", false, teacher,
+				Instant.parse("2026-01-03T00:00:00Z"));
+
+		when(operationCourseRepository.findAllByCourseId(COURSE_ID)).thenReturn(List.of(
+				new ServerOperationCourse(credentialOpId, COURSE_ID),
+				new ServerOperationCourse(noCredentialOpId, COURSE_ID),
+				new ServerOperationCourse(osOnlyOpId, COURSE_ID)));
+		when(operationRepository.findById(credentialOpId)).thenReturn(Optional.of(old));
+		when(operationRepository.findById(noCredentialOpId)).thenReturn(Optional.of(newerNoCreds));
+		when(operationRepository.findById(osOnlyOpId)).thenReturn(Optional.of(osOnly));
+		stubOwnedCourse(teacher);
+
+		assertEquals(Optional.of(credentialOpId), service.latestCredentialImportOperationId(COURSE_ID, teacher));
+		assertEquals(List.of(cred), service.credentialsFor(COURSE_ID, teacher));
+	}
+
+	@Test
+	void existingCompletedLineFormatResult_stillReadableByOwner() {
+		UUID teacher = UUID.randomUUID();
+		UUID opId = UUID.randomUUID();
+		List<IssuedCredential> creds = List.of(
+				new IssuedCredential("ann", "https://set.example/reset?token=old"));
+		ServerOperation old = storedOperation(opId, ServerOperationType.IMPORT_STUDENTS,
+				IssuedCredentialCodec.encode(creds), false, teacher, Instant.parse("2026-01-01T00:00:00Z"));
+		when(operationCourseRepository.findAllByCourseId(COURSE_ID))
+				.thenReturn(List.of(new ServerOperationCourse(opId, COURSE_ID)));
+		when(operationRepository.findById(opId)).thenReturn(Optional.of(old));
+		stubOwnedCourse(teacher);
+
+		assertEquals(Optional.of(opId), service.latestCredentialImportOperationId(COURSE_ID, teacher));
+		assertEquals(creds, service.credentialsFor(COURSE_ID, teacher));
+	}
+
+	@Test
+	void wrongOwner_isDeniedBothSelectionAndDownload() {
+		UUID other = UUID.randomUUID();
+		when(courseRepository.findByIdAndTeacherId(COURSE_ID, other)).thenReturn(Optional.empty());
+
+		ResponseStatusException selection = assertThrows(ResponseStatusException.class,
+				() -> service.latestCredentialImportOperationId(COURSE_ID, other));
+		ResponseStatusException download = assertThrows(ResponseStatusException.class,
+				() -> service.credentialsFor(COURSE_ID, other));
+
+		assertEquals(HttpStatus.NOT_FOUND, selection.getStatusCode());
+		assertEquals(HttpStatus.NOT_FOUND, download.getStatusCode());
+	}
+
+	@Test
+	void executeApproved_lateRosterDiffFailure_preservesIssuedCredentialAndExplicitErrorOutcome() {
+		ParsedStudentCsv parsed = new ParsedStudentCsv(List.of(
+				new ParsedStudentRow(1, "Ann", "Lee", "A100", "ann@x.com", "ann", "2024")), List.of());
+		when(diffService.diff(any(), any())).thenThrow(new RuntimeException("diff boom"));
+
+		StudentImportService.ImportExecutionResult result =
+				service.executeApproved(COURSE_ID, pendingImportOp(parsed));
+
+		assertNotNull(result.reconciliationError());
+		assertTrue(result.reconciliationError().toLowerCase().contains("reconciliation"));
+		assertEquals(1, result.response().created());
+		assertEquals(1, result.credentials().size());
+		assertEquals("ann", result.credentials().get(0).login());
+		assertTrue(result.credentials().get(0).setPasswordUrl().contains("/set-password?token="));
+	}
+
 }

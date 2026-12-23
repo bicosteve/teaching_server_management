@@ -26,13 +26,16 @@ import cz.fit.tsm.repository.UserRepository;
 import cz.fit.tsm.service.csv.ParsedStudentRow;
 
 /**
- * Imports a single validated student row in its own transaction.
+ * Imports a single validated student row.
  *
- * <p>Each call to {@link #importRow} runs with
+ * <p>The legacy approval entry point {@link #importRow} runs with
  * {@link Propagation#REQUIRES_NEW} so one row's failure (e.g. a constraint
- * violation) rolls back only that row — the good rows imported before and after
- * it still commit. The orchestrating {@link StudentImportService} loops over the
- * rows and collects the outcomes.
+ * violation) rolls back only that row — good rows imported before and after it
+ * still commit. Immediate registration calls
+ * {@link #importRowInRegistration} with {@link Propagation#MANDATORY} instead,
+ * joining the caller's registration transaction so web rows, credentials and
+ * queued OS work commit or roll back together. The orchestrating
+ * {@link StudentImportService} loops over the rows and collects outcomes.
  *
  * <p>A newly created user never receives a plaintext password (PR #18 C3): the
  * stored hash is a throwaway random secret the user can never use, and a
@@ -77,6 +80,20 @@ public class StudentRowImporter {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ImportRowResult importRow(UUID courseId, ParsedStudentRow row) {
+        return importRowInternal(courseId, row);
+    }
+
+    /**
+     * Immediate-registration entry point: joins the caller's registration
+     * transaction (MANDATORY) so web rows, credentials and queued OS work
+     * commit or roll back together. Unexpected failures propagate.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ImportRowResult importRowInRegistration(UUID courseId, ParsedStudentRow row) {
+        return importRowInternal(courseId, row);
+    }
+
+    private ImportRowResult importRowInternal(UUID courseId, ParsedStudentRow row) {
         // Identity is keyed on admission_number (C4): the admissions office's stable
         // per-student key. A row matches an existing student by admission_number,
         // never by email -- a student's school email can change between imports.

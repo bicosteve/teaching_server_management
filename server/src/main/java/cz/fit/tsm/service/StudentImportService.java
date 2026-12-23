@@ -20,6 +20,7 @@ import cz.fit.tsm.dto.ImportOutcome;
 import cz.fit.tsm.dto.IssuedCredential;
 import cz.fit.tsm.dto.StudentImportResultResponse;
 import cz.fit.tsm.dto.StudentImportRowOutcome;
+import cz.fit.tsm.model.Course;
 import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.model.ServerOperationCourse;
 import cz.fit.tsm.model.ServerOperationStatus;
@@ -38,21 +39,26 @@ import cz.fit.tsm.service.csv.ParsedStudentCsv;
 import cz.fit.tsm.service.csv.ParsedStudentRow;
 import cz.fit.tsm.service.csv.RowError;
 import cz.fit.tsm.service.csv.StudentCsvParser;
+import jakarta.persistence.EntityManager;
 
 /**
- * Orchestrates a student CSV import for a course in two stages (PR #18 C1):
+ * Orchestrates student CSV import for a course:
  *
- * <ol>
- * <li><b>Upload</b> ({@link #requestImport}): verifies ownership, parses and
- * validates the file, and enqueues a PENDING {@code IMPORT_STUDENTS} operation
- * whose payload holds the validated rows and parse errors. <b>No users are
- * created.</b> The teacher sees a preview.</li>
- * <li><b>Approval</b> ({@link #executeApproved}): decodes the payload and
- * imports each row in its own transaction (via {@link StudentRowImporter}), so
- * one failing row never rolls back the others. The issued set-password links are
- * encoded into the operation's {@code executionResult} for the teacher's
- * download.</li>
- * </ol>
+ * <ul>
+ * <li><b>Preview upload</b> ({@link #requestImport}, deprecated): validates the
+ * file and enqueues a PENDING {@code IMPORT_STUDENTS} operation without creating
+ * users.</li>
+ * <li><b>Immediate registration</b> ({@link #enrollNow}): parses the reviewed
+ * CSV and, in one transaction, creates/updates and enrols web users, records the
+ * COMPLETED credential operation, and queues a separate PENDING
+ * {@code PROVISION_STUDENTS} operation for successful rows. Credential emails
+ * are scheduled after commit.</li>
+ * <li><b>Legacy approved import</b> ({@link #executeApproved}): decodes a PENDING
+ * payload and imports each row in its own {@code REQUIRES_NEW} transaction via
+ * {@link StudentRowImporter}, so one failing row does not roll back the others.
+ * The issued set-password links are encoded into the operation's
+ * {@code executionResult}.</li>
+ * </ul>
  */
 @Service
 public class StudentImportService {
@@ -71,6 +77,8 @@ public class StudentImportService {
 	private final PendingOperationGuard pendingGuard;
 	private final StudentEmailService emailService;
 	private final AuditService auditService;
+	private final StudentProvisioningService studentProvisioningService;
+	private final EntityManager entityManager;
 
 	public StudentImportService(StudentRowImporter rowImporter, CourseRepository courseRepository,
 			StudentCsvParser parser, ServerOperationRepository operationRepository,
@@ -78,7 +86,8 @@ public class StudentImportService {
 			StudentImportDiffService diffService, UserRepository userRepository,
 			EnrollmentRepository enrollmentRepository, CourseMutationGuard mutationGuard,
 			PendingOperationGuard pendingGuard, StudentEmailService emailService,
-			AuditService auditService) {
+			AuditService auditService, StudentProvisioningService studentProvisioningService,
+			EntityManager entityManager) {
 		this.rowImporter = rowImporter;
 		this.courseRepository = courseRepository;
 		this.parser = parser;
@@ -91,6 +100,8 @@ public class StudentImportService {
 		this.pendingGuard = pendingGuard;
 		this.emailService = emailService;
 		this.auditService = auditService;
+		this.studentProvisioningService = studentProvisioningService;
+		this.entityManager = entityManager;
 	}
 
 	/**
@@ -98,7 +109,16 @@ public class StudentImportService {
 	 * plaintext passwords) and the issued set-password credentials for newly
 	 * created students, which the teacher downloads as links.
 	 */
-	public record ImportExecutionResult(StudentImportResultResponse response, List<IssuedCredential> credentials) {
+	public record ImportExecutionResult(StudentImportResultResponse response, List<IssuedCredential> credentials,
+			String reconciliationError) {
+
+		public ImportExecutionResult(StudentImportResultResponse response, List<IssuedCredential> credentials) {
+			this(response, credentials, null);
+		}
+	}
+
+	private record RowRun(List<StudentImportRowOutcome> rows, List<IssuedCredential> credentials,
+			List<String> successfulLogins, String reconciliationError) {
 	}
 
 	/**
@@ -144,9 +164,13 @@ public class StudentImportService {
 	 * enrols every valid row RIGHT NOW — no PENDING window, no admin approval.
 	 * Records a single, already-COMPLETED {@code IMPORT_STUDENTS} operation so
 	 * admins keep an audit trail and the credentials download / F6 credential
-	 * emails (both keyed off the latest COMPLETED import) keep working. Credential
-	 * emails are sent here, best-effort, so the service owns the full
-	 * "import complete" effect exactly like the former admin-approval path.
+	 * emails (both keyed off the latest COMPLETED import) keep working.
+	 *
+	 * <p>The web changes, credential record and a separate PENDING
+	 * {@code PROVISION_STUDENTS} operation for successful rows all join this one
+	 * transaction. Linux work is never awaited here, so an earlier pending
+	 * provisioning attempt cannot block a later registration. Credential emails
+	 * are registered to run only after commit.
 	 *
 	 * <p>Deliberately does NOT consult the duplicate-pending guard: with no PENDING
 	 * import there is nothing to collide with, and re-importing is idempotent via
@@ -154,16 +178,24 @@ public class StudentImportService {
 	 */
 	@Transactional
 	public ImportExecutionResult enrollNow(UUID courseId, UUID teacherId, InputStream csv) {
-		cz.fit.tsm.model.Course course = courseRepository.findByIdAndTeacherId(courseId, teacherId)
+		courseRepository.findByIdAndTeacherId(courseId, teacherId)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
-		// F12 read-only guard: reject (re-)import on an archived / mid-archive course.
+		// Serialize registration/recovery for this course and refresh after locking so
+		// mutability is evaluated against the current archive state, not the earlier
+		// ownership-read snapshot.
+		Course course = courseRepository.lockById(courseId)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+		entityManager.refresh(course);
+		if (!teacherId.equals(course.getTeacherId())) {
+			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found");
+		}
 		mutationGuard.assertCourseMutable(course);
 
 		ParsedStudentCsv parsed = parser.parse(csv);
 
 		// Persist the operation first (PENDING→COMPLETED) so it carries a stable id
-		// the credential emails and the audit log can reference. The payload holds
-		// the validated rows, exactly as the approval path expects.
+		// the credential emails, queue payload and audit log can reference. The
+		// payload holds the validated rows, exactly as the legacy path expects.
 		ServerOperation operation = new ServerOperation(
 				ServerOperationType.IMPORT_STUDENTS,
 				StudentImportPayload.encode(parsed),
@@ -172,27 +204,27 @@ public class StudentImportService {
 		ServerOperation saved = operationRepository.save(operation);
 		operationCourseRepository.save(new ServerOperationCourse(saved.getId(), courseId));
 
-		// Do the real enrollment work (create/update users, enroll ACTIVE, issue
-		// set-password links, withdraw-missing + restore-reappearing via the diff).
-		// null = import all valid rows (no provisioned-logins filter). We call the
-		// INTERNAL method (not the REQUIRES_NEW public executeApproved) on purpose: here
-		// the enrollment + op mark must commit as ONE atomic unit with this method's
-		// transaction. Per-row isolation still holds — each row runs in its own
-		// REQUIRES_NEW transaction inside the separate StudentRowImporter bean.
-		ImportExecutionResult result = executeApprovedInternal(courseId, saved, null);
+		// Shared registration loop: immediate rows join this transaction through
+		// the MANDATORY row entry point, and unexpected runtime failures propagate
+		// to roll back the entire registration rather than becoming row errors.
+		RowRun run = runImportRows(courseId, saved, null, true);
 
-		// Record the completed import for audit + downstream features. F15: write an
-		// append-only audit row too (the admin-approval path recorded GENERATED/CONFIRMED;
-		// with no approval step, the teacher's immediate enroll is the auditable event).
-		// AuditService.record joins THIS transaction, so the audit row commits iff the
-		// enrollment does.
-		saved.markCompleted(IssuedCredentialCodec.encode(result.credentials()));
+		// Record the completed import for audit + credentials download. AuditService
+		// joins this transaction, so the audit row commits iff registration does.
+		saved.markCompleted(IssuedCredentialCodec.encode(run.credentials()));
 		operationRepository.save(saved);
+
+		StudentImportResultResponse response = StudentImportResultResponse.from(run.rows());
+		Optional<ServerOperation> queued = studentProvisioningService.enqueueRegistered(
+				courseId, teacherId, saved.getId(), run.successfulLogins());
+		response = response.withProvisioningOperationId(queued.map(ServerOperation::getId).orElse(null));
+
 		auditService.record(teacherId, "ENROLLED " + ServerOperationType.IMPORT_STUDENTS.name()
 				+ " (op " + saved.getId().toString().substring(0, 8) + ")");
-		// Emails last, best-effort; never throws (see sendCredentialEmails).
-		emailService.sendCredentialEmails(saved.getId(), result.credentials());
+		// Register best-effort email delivery only for a committed registration.
+		emailService.sendCredentialEmailsAfterCommit(saved.getId(), run.credentials());
 
+		ImportExecutionResult result = new ImportExecutionResult(response, run.credentials());
 		log.info("enrollNow: course={} op={} enrolled immediately created={} total={}",
 				courseId, saved.getId(), result.credentials().size(), result.response().rows().size());
 		return result;
@@ -230,11 +262,22 @@ public class StudentImportService {
 
 	private ImportExecutionResult executeApprovedInternal(UUID courseId, ServerOperation operation,
 			Collection<String> provisionedLogins) {
+		RowRun run = runImportRows(courseId, operation, provisionedLogins, false);
+		log.info("executeApproved: course={} op={} created={} total={} reconciliationError={}",
+			courseId, operation.getId(), run.credentials().size(), run.rows().size(),
+			run.reconciliationError() != null);
+		return new ImportExecutionResult(StudentImportResultResponse.from(run.rows()), run.credentials(),
+				run.reconciliationError());
+	}
+
+	private RowRun runImportRows(UUID courseId, ServerOperation operation,
+			Collection<String> provisionedLogins, boolean immediate) {
 		List<ParsedStudentRow> validRows = StudentImportPayload.decodeRows(operation.getPayload());
 		List<RowError> parseErrors = StudentImportPayload.decodeErrors(operation.getPayload());
 
 		List<StudentImportRowOutcome> rows = new ArrayList<>();
 		List<IssuedCredential> credentials = new ArrayList<>();
+		List<String> successfulLogins = new ArrayList<>();
 
 		for (RowError error : parseErrors) {
 			rows.add(new StudentImportRowOutcome(error.rowNumber(), ImportOutcome.ERROR, error.messageKey(), null));
@@ -249,99 +292,130 @@ public class StudentImportService {
 				continue;
 			}
 			ImportRowResult result;
-			try {
-				result = rowImporter.importRow(courseId, row);
+			if (immediate) {
+				// Immediate registration is one atomic transaction: do not catch
+				// runtime/persistence failures into row outcomes.
+				result = rowImporter.importRowInRegistration(courseId, row);
 			}
-			catch (RuntimeException ex) {
-				log.warn("executeApproved: row {} (login={}) failed: {}", row.rowNumber(), row.login(), ex.toString());
-				rows.add(new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.ERROR,
-					"f1.import.row.importFailed", row.login()));
-				continue;
+			else {
+				try {
+					result = rowImporter.importRow(courseId, row);
+				}
+				catch (RuntimeException ex) {
+					log.warn("executeApproved: row {} (login={}) failed: {}", row.rowNumber(), row.login(), ex.toString());
+					rows.add(new StudentImportRowOutcome(row.rowNumber(), ImportOutcome.ERROR,
+						"f1.import.row.importFailed", row.login()));
+					continue;
+				}
 			}
 			rows.add(result.outcome());
 			if (result.credential() != null) {
 				credentials.add(result.credential());
 			}
+			if (immediate && result.outcome().outcome() != ImportOutcome.ERROR) {
+				successfulLogins.add(row.login());
+			}
 		}
 
-		// Mark removed students for removal (F5): recompute diff live against current roster
-		ParsedStudentCsv decoded = new ParsedStudentCsv(validRows, parseErrors);
-		StudentImportDiff diff = diffService.diff(courseId, decoded);
-		// One timestamp for the whole import so every row withdrawn by THIS re-import
-		// shares a single status_updated_at (consistent audit grouping).
-		java.time.Instant withdrawnAt = java.time.Instant.now();
-		for (String login : diff.removed()) {
-			userRepository.findByUsername(login).ifPresent(u -> {
-				// F17: the student left THIS course's roster. Always WITHDRAW their
-				// enrollment here (keeping the row as history). Only mark the GLOBAL
-				// account for removal when the student is ACTIVE in NO other course —
-				// otherwise their OS account is still needed there, so marking them
-				// (which blocks authentication everywhere) would wrongly lock them out
-				// of the other course. One course letting go never affects the others.
-				enrollmentRepository.findByCourseIdAndStudentId(courseId, u.getId())
-						.ifPresent(enrollment -> {
-							enrollment.withdraw(withdrawnAt);
-							enrollmentRepository.save(enrollment);
-						});
-				if (!enrollmentRepository.existsByStudentIdAndStatusAndCourseIdNot(
-						u.getId(), EnrollmentStatus.ACTIVE, courseId)) {
-					u.markForRemoval();
-					userRepository.save(u);
-				}
-			});
-		}
+		String reconciliationError = null;
+		try {
+			// Mark removed students for removal (F5): recompute diff live against current roster
+			ParsedStudentCsv decoded = new ParsedStudentCsv(validRows, parseErrors);
+			StudentImportDiff diff = diffService.diff(courseId, decoded);
+			// One timestamp for the whole import so every row withdrawn by THIS re-import
+			// shares a single status_updated_at (consistent audit grouping).
+			java.time.Instant withdrawnAt = java.time.Instant.now();
+			for (String login : diff.removed()) {
+				userRepository.findByUsername(login).ifPresent(u -> {
+					// F17: the student left THIS course's roster. Always WITHDRAW their
+					// enrollment here (keeping the row as history). Only mark the GLOBAL
+					// account for removal when the student is ACTIVE in NO other course —
+					// otherwise their OS account is still needed there, so marking them
+					// (which blocks authentication everywhere) would wrongly lock them out
+					// of the other course. One course letting go never affects the others.
+					enrollmentRepository.findByCourseIdAndStudentId(courseId, u.getId())
+							.ifPresent(enrollment -> {
+								enrollment.withdraw(withdrawnAt);
+								enrollmentRepository.save(enrollment);
+							});
+					if (!enrollmentRepository.existsByStudentIdAndStatusAndCourseIdNot(
+							u.getId(), EnrollmentStatus.ACTIVE, courseId)) {
+						u.markForRemoval();
+						userRepository.save(u);
+					}
+				});
+			}
 
-		// Clear the removal mark for students who reappear in this import (F2↔F5):
-		// a previously MARKED_FOR_REMOVAL student present again in the CSV is back,
-		// so restore them to ACTIVE. (Symmetric to the mark loop above; reuses the
-		// same live-recomputed diff.)
-		for (String login : reappearingLogins(diff)) {
-			userRepository.findByUsername(login).ifPresent(u -> {
-				if (u.getStatus() == UserStatus.MARKED_FOR_REMOVAL) {
-					u.activate();
-					userRepository.save(u);
-				}
-			});
+			// Clear the removal mark for students who reappear in this import (F2↔F5):
+			// a previously MARKED_FOR_REMOVAL student present again in the CSV is back,
+			// so restore them to ACTIVE. (Symmetric to the mark loop above; reuses the
+			// same live-recomputed diff.)
+			for (String login : reappearingLogins(diff)) {
+				userRepository.findByUsername(login).ifPresent(u -> {
+					if (u.getStatus() == UserStatus.MARKED_FOR_REMOVAL) {
+						u.activate();
+						userRepository.save(u);
+					}
+				});
+			}
+		}
+		catch (RuntimeException ex) {
+			if (immediate) {
+				// Immediate registration is atomic: propagate and roll back all rows.
+				throw ex;
+			}
+			log.error("executeApproved: legacy roster reconciliation failed after row imports for op={}: {}",
+					operation.getId(), ex.toString());
+			reconciliationError = "Legacy roster reconciliation failed after row imports; inspect host and web state "
+					+ "and recover manually.";
 		}
 
 		rows.sort(Comparator.comparingInt(StudentImportRowOutcome::rowNumber));
-		log.info("executeApproved: course={} op={} created={} total={}",
-			courseId, operation.getId(), credentials.size(), rows.size());
-		return new ImportExecutionResult(StudentImportResultResponse.from(rows), List.copyOf(credentials));
+		return new RowRun(List.copyOf(rows), List.copyOf(credentials), List.copyOf(successfulLogins),
+				reconciliationError);
 	}
 
 	/**
-	 * The set-password credentials from the most recent COMPLETED IMPORT_STUDENTS
-	 * operation for a teacher's course, for the credentials download. Empty when
-	 * there is no completed import or it created no new students.
+	 * The set-password credentials from the latest credential-bearing
+	 * {@code IMPORT_STUDENTS} attempt for a teacher's course. A newer failed
+	 * attempt without credentials or an OS-only operation never masks the preceding
+	 * credential batch. Empty when no credential-bearing attempt exists.
 	 */
 	@Transactional(readOnly = true)
 	public List<IssuedCredential> credentialsFor(UUID courseId, UUID teacherId) {
-		courseRepository.findByIdAndTeacherId(courseId, teacherId)
-			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
-
-		return latestCompletedImport(courseId, teacherId)
+		requireOwnedCourse(courseId, teacherId);
+		return latestCredentialImport(courseId, teacherId)
 			.map(ServerOperation::getExecutionResult)
-			.map(IssuedCredentialCodec::decode)
+			.map(StudentImportExecutionResultCodec::credentials)
 			.orElse(List.of());
 	}
 
 	/**
-	 * The id of the teacher's latest COMPLETED student-import operation for this course,
-	 * or empty if none. Used by the F6 send-status window to key its per-recipient log.
+	 * The id of the latest credential-bearing {@code IMPORT_STUDENTS} attempt for a
+	 * teacher's course, or empty if none. Used by the F6 send-status window to key
+	 * its per-recipient log and by the credential download selection.
 	 */
-	public Optional<UUID> latestCompletedImportOperationId(UUID courseId, UUID teacherId) {
-		return latestCompletedImport(courseId, teacherId).map(ServerOperation::getId);
+	@Transactional(readOnly = true)
+	public Optional<UUID> latestCredentialImportOperationId(UUID courseId, UUID teacherId) {
+		requireOwnedCourse(courseId, teacherId);
+		return latestCredentialImport(courseId, teacherId).map(ServerOperation::getId);
 	}
 
-	private Optional<ServerOperation> latestCompletedImport(UUID courseId, UUID teacherId) {
+	private void requireOwnedCourse(UUID courseId, UUID teacherId) {
+		courseRepository.findByIdAndTeacherId(courseId, teacherId)
+			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found"));
+	}
+
+	private Optional<ServerOperation> latestCredentialImport(UUID courseId, UUID teacherId) {
 		return operationCourseRepository.findAllByCourseId(courseId).stream()
 			.map(ServerOperationCourse::getOperationId)
 			.map(operationRepository::findById)
 			.flatMap(Optional::stream)
 			.filter(op -> op.getType() == ServerOperationType.IMPORT_STUDENTS)
-			.filter(op -> op.getStatus() == ServerOperationStatus.COMPLETED)
+			.filter(op -> op.getStatus() == ServerOperationStatus.COMPLETED
+					|| op.getStatus() == ServerOperationStatus.FAILED)
 			.filter(op -> teacherId.equals(op.getRequestedBy()))
+			.filter(op -> !StudentImportExecutionResultCodec.credentials(op.getExecutionResult()).isEmpty())
 			.max(Comparator.comparing(op -> op.getExecutedAt() != null
 				? op.getExecutedAt() : op.getCreatedAt()));
 	}

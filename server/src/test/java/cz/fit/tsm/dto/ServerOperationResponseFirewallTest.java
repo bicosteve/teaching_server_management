@@ -25,7 +25,7 @@ class ServerOperationResponseFirewallTest {
 				ServerOperationStatus.PENDING, UUID.randomUUID());
 
 		ServerOperationResponse response = ServerOperationResponse.from(
-				op, "teacher", null, null, null, null, null, null, null, null);
+				op, "teacher", null, null, null, null, null, null, null, null, null);
 
 		assertThat(response.payload()).containsEntry("iptables_rules", "-A INPUT -j DROP");
 		assertThat(response.payload()).containsEntry("hosts_allow", "sshd : ALL");

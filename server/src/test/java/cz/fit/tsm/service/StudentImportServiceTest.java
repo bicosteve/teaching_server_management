@@ -86,7 +86,8 @@ class StudentImportServiceTest {
 				operationRepository, operationCourseRepository, diffService, userRepositoryForImport,
 				enrollmentRepository, Mockito.mock(CourseMutationGuard.class),
 				Mockito.mock(PendingOperationGuard.class), Mockito.mock(StudentEmailService.class),
-				Mockito.mock(AuditService.class));
+				Mockito.mock(AuditService.class), Mockito.mock(StudentProvisioningService.class),
+				Mockito.mock(jakarta.persistence.EntityManager.class));
 	}
 
 	private static InputStream csv(String content) {

@@ -11,6 +11,11 @@ import org.springframework.context.MessageSource;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import cz.fit.tsm.dto.IssuedCredential;
 import cz.fit.tsm.model.EmailSendLog;
@@ -31,6 +36,11 @@ import cz.fit.tsm.repository.UserRepository;
  * blank email is recorded as {@code FAILED} with reason {@code noEmail}; the student
  * still exists and the link is still recoverable from the credentials CSV download.
  *
+ * <p>Immediate registration schedules delivery through
+ * {@link #sendCredentialEmailsAfterCommit} so rolled-back credentials are never
+ * emailed; each delivery runs in its own {@code REQUIRES_NEW} transaction after
+ * commit.
+ *
  * <p>The email subject and body are resolved from i18n ({@code f6.email.subject} /
  * {@code f6.email.body}) so the copy has a single source of truth.
  */
@@ -50,15 +60,53 @@ public class StudentEmailService {
 	private final EmailSendLogWriter logWriter;
 	private final MessageSource messageSource;
 	private final String from;
+	private final TransactionTemplate afterCommitDelivery;
 
 	public StudentEmailService(JavaMailSender mailSender, UserRepository userRepository,
 			EmailSendLogWriter logWriter, MessageSource messageSource,
-			@Value("${app.mail.from:no-reply@tsm.local}") String from) {
+			@Value("${app.mail.from:no-reply@tsm.local}") String from,
+			PlatformTransactionManager transactionManager) {
 		this.mailSender = mailSender;
 		this.userRepository = userRepository;
 		this.logWriter = logWriter;
 		this.messageSource = messageSource;
 		this.from = from;
+		this.afterCommitDelivery = new TransactionTemplate(transactionManager);
+		this.afterCommitDelivery.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+	}
+
+	/**
+	 * Schedules credential emails to run only if the caller's transaction commits.
+	 * The caller must have an active transaction synchronization; credentials are
+	 * copied immediately so later mutation cannot alter the deferred payload. Each
+	 * delivery attempt uses a fresh {@code REQUIRES_NEW} transaction through
+	 * {@link #sendCredentialEmails}, and delivery failures are contained after
+	 * commit without changing the committed registration's outcome.
+	 */
+	public void sendCredentialEmailsAfterCommit(UUID operationId, List<IssuedCredential> credentials) {
+		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+			throw new IllegalStateException(
+					"Credential emails require an active transaction synchronization");
+		}
+		List<IssuedCredential> snapshot = List.copyOf(credentials);
+		if (snapshot.isEmpty()) {
+			return;
+		}
+		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+			@Override
+			public void afterCommit() {
+				try {
+					afterCommitDelivery.executeWithoutResult(
+							status -> sendCredentialEmails(operationId, snapshot));
+				}
+				catch (RuntimeException ex) {
+					// The registration is already committed; report the delivery failure
+					// without credential data and without failing the caller.
+					log.error("F6: after-commit credential email delivery failed for op={} — "
+							+ "registration remains committed: {}", operationId, ex.toString());
+				}
+			}
+		});
 	}
 
 	/**

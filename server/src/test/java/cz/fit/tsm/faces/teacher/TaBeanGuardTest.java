@@ -2,7 +2,9 @@ package cz.fit.tsm.faces.teacher;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -45,6 +47,12 @@ import cz.fit.tsm.security.UserPrincipal;
 import cz.fit.tsm.service.CourseService;
 import cz.fit.tsm.service.JwtService;
 import cz.fit.tsm.service.AssistantScopeService;
+import cz.fit.tsm.service.EnrollmentQueryService;
+import cz.fit.tsm.service.StudentAccountDeletionService;
+import cz.fit.tsm.service.StudentCsvPreviewService;
+import cz.fit.tsm.service.StudentImportService;
+import cz.fit.tsm.service.StudentProvisioningService;
+import cz.fit.tsm.repository.EmailSendLogRepository;
 import cz.fit.tsm.service.FolderProvisioningService;
 import cz.fit.tsm.service.SubmissionScanService;
 import cz.fit.tsm.service.SubmissionStatusView;
@@ -128,6 +136,12 @@ class TaBeanGuardTest {
         @Autowired
         private HomeBean homeBean;
 
+        @Autowired
+        private TeacherStudentBean teacherStudentBean;
+
+        @Autowired
+        private StudentProvisioningService studentProvisioningService;
+
         private FacesContext mockFacesContext;
         private Application mockApplication;
 
@@ -142,6 +156,7 @@ class TaBeanGuardTest {
             java.lang.reflect.Method setCurrentInstance = FacesContext.class.getDeclaredMethod("setCurrentInstance", FacesContext.class);
             setCurrentInstance.setAccessible(true);
             setCurrentInstance.invoke(null, mockFacesContext);
+            reset(courseService, studentProvisioningService);
         }
 
         // — saveManagedCourse —
@@ -178,6 +193,50 @@ class TaBeanGuardTest {
             teacherCourseBean.saveManagedCourse();
 
             verify(courseService).updateCourse(any(UUID.class), any(UUID.class), any(CreateCourseRequest.class));
+        }
+
+
+        @Test
+        @WithMockUser(roles = "TA")
+        void taRequestProvisioning_denied() throws Exception {
+            seedCurrentUser();
+            seedSelectedCourse();
+
+            try {
+                teacherStudentBean.requestProvisioning();
+                throw new AssertionError("Expected AccessDeniedException for TA");
+            }
+            catch (AccessDeniedException e) {
+                // expected — TA is not allowed to mutate
+            }
+            verifyNoInteractions(studentProvisioningService);
+        }
+
+        @Test
+        @WithMockUser(roles = "STUDENT")
+        void studentRequestProvisioning_denied() throws Exception {
+            seedCurrentUser();
+            seedSelectedCourse();
+
+            try {
+                teacherStudentBean.requestProvisioning();
+                throw new AssertionError("Expected AccessDeniedException for STUDENT");
+            }
+            catch (AccessDeniedException e) {
+                // expected — only teachers may request provisioning recovery
+            }
+            verifyNoInteractions(studentProvisioningService);
+        }
+
+        @Test
+        @WithMockUser(roles = "TEACHER")
+        void teacherRequestProvisioning_allowed() throws Exception {
+            seedCurrentUser();
+            seedSelectedCourse();
+
+            teacherStudentBean.requestProvisioning();
+
+            verify(studentProvisioningService).requestRecovery(TEST_COURSE_ID, TEST_USER_ID);
         }
 
         // — helpers —
@@ -256,5 +315,19 @@ class BeanGuardConfig {
     TeacherCourseBean teacherCourseBean(CourseService cs, HomeBean hb, TeacherNavBean n, AssistantScopeService ass,
             FolderProvisioningService fps, SubmissionScanService sss, SubmissionStatusView ssv) {
         return new TeacherCourseBean(cs, hb, n, ass, fps, sss, ssv, org.mockito.Mockito.mock(cz.fit.tsm.service.CourseArchiveService.class));
+    }
+
+    @Bean
+    StudentProvisioningService studentProvisioningService() {
+        return mock(StudentProvisioningService.class);
+    }
+
+    @Bean
+    TeacherStudentBean teacherStudentBean(HomeBean hb, TeacherCourseBean cb,
+            StudentProvisioningService sps) {
+        return new TeacherStudentBean(mock(StudentImportService.class),
+                mock(EnrollmentQueryService.class), hb, cb,
+                mock(StudentAccountDeletionService.class), mock(StudentCsvPreviewService.class),
+                mock(EmailSendLogRepository.class), sps);
     }
 }

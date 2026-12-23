@@ -51,12 +51,13 @@ class TeacherStudentEmailLogTest {
 				courseBean,
 				Mockito.mock(StudentAccountDeletionService.class),
 				Mockito.mock(StudentCsvPreviewService.class),
-				logRepository);
+				logRepository,
+				Mockito.mock(cz.fit.tsm.service.StudentProvisioningService.class));
 	}
 
 	@Test
 	void emailLog_resolvesBatchAndMapsRows() {
-		when(importService.latestCompletedImportOperationId(courseId, teacherId))
+		when(importService.latestCredentialImportOperationId(courseId, teacherId))
 				.thenReturn(Optional.of(opId));
 		when(logRepository.findByOperationIdOrderBySentAtAsc(opId)).thenReturn(List.of(
 				new EmailSendLog(opId, "ann", "ann@x.com", "SENT", null),
@@ -75,7 +76,7 @@ class TeacherStudentEmailLogTest {
 
 	@Test
 	void emailLog_emptyWhenNoCompletedBatch() {
-		when(importService.latestCompletedImportOperationId(courseId, teacherId))
+		when(importService.latestCredentialImportOperationId(courseId, teacherId))
 				.thenReturn(Optional.empty());
 
 		TeacherStudentBean bean = bean();

@@ -63,4 +63,14 @@ public interface ServerOperationRepository extends JpaRepository<ServerOperation
 			+ "and o.status = cz.fit.tsm.model.ServerOperationStatus.PENDING")
 	boolean existsPendingOfTypeForCourseByRequester(@Param("type") ServerOperationType type,
 			@Param("courseId") UUID courseId, @Param("requestedBy") UUID requestedBy);
+
+	/**
+	 * True when any operation of the given type linked to the given course is still
+	 * in one of the given statuses (for PROVISION_STUDENTS recovery request guarding).
+	 */
+	@Query("select (count(o) > 0) from ServerOperation o, ServerOperationCourse soc "
+			+ "where soc.operationId = o.id and soc.courseId = :courseId "
+			+ "and o.type = :type and o.status in :statuses")
+	boolean existsOfTypeWithStatusInForCourse(@Param("type") ServerOperationType type,
+			@Param("courseId") UUID courseId, @Param("statuses") Collection<ServerOperationStatus> statuses);
 }

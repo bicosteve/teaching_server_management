@@ -63,7 +63,9 @@ class FirewallFeedbackTest {
 				Mockito.mock(StudentEmailService.class),
 				Mockito.mock(CourseArchiveView.class),
 				Mockito.mock(PasswordResetTokenService.class),
-				Mockito.mock(SshRecoveryEmailService.class));
+				Mockito.mock(SshRecoveryEmailService.class),
+				Mockito.mock(StudentProvisioningService.class),
+				Mockito.mock(StudentProvisioningView.class));
 	}
 
 	private ServerOperation approvedFirewallOp(Instant createdAt) {

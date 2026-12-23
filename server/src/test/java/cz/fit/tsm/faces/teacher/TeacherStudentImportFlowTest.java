@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -17,13 +19,17 @@ import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.primefaces.event.FileUploadEvent;
 import org.primefaces.model.file.UploadedFile;
 
 import cz.fit.tsm.dto.CourseResponse;
+import cz.fit.tsm.dto.ImportOutcome;
 import cz.fit.tsm.dto.StudentCsvPreviewRow;
+import cz.fit.tsm.dto.StudentImportResultResponse;
+import cz.fit.tsm.dto.StudentImportRowOutcome;
 import cz.fit.tsm.dto.UserResponse;
 import cz.fit.tsm.faces.common.HomeBean;
 import cz.fit.tsm.model.CourseStatus;
@@ -35,6 +41,7 @@ import cz.fit.tsm.service.StudentCsvPreviewService;
 import cz.fit.tsm.service.StudentImportService;
 
 import jakarta.faces.application.Application;
+import jakarta.faces.application.FacesMessage;
 import jakarta.faces.context.FacesContext;
 
 /**
@@ -60,7 +67,8 @@ class TeacherStudentImportFlowTest {
 				courseBean,
 				mock(StudentAccountDeletionService.class),
 				previewService,
-				mock(cz.fit.tsm.repository.EmailSendLogRepository.class));
+				mock(cz.fit.tsm.repository.EmailSendLogRepository.class),
+				mock(cz.fit.tsm.service.StudentProvisioningService.class));
 	}
 
 	private static FileUploadEvent uploadEvent(String content) {
@@ -88,6 +96,35 @@ class TeacherStudentImportFlowTest {
 			mocked.when(FacesContext::getCurrentInstance).thenReturn(ctx);
 			body.run();
 		}
+	}
+
+	private List<FacesMessage> runWithFacesMessages(Runnable body) {
+		FacesContext ctx = mock(FacesContext.class);
+		Application app = mock(Application.class);
+		java.util.ResourceBundle bundle = mock(java.util.ResourceBundle.class);
+		when(ctx.getApplication()).thenReturn(app);
+		when(app.getResourceBundle(ctx, "msg")).thenReturn(bundle);
+		when(bundle.getString(anyString())).thenAnswer(inv -> inv.getArgument(0));
+		try (MockedStatic<FacesContext> mocked = Mockito.mockStatic(FacesContext.class)) {
+			mocked.when(FacesContext::getCurrentInstance).thenReturn(ctx);
+			body.run();
+		}
+		ArgumentCaptor<FacesMessage> captor = ArgumentCaptor.forClass(FacesMessage.class);
+		verify(ctx, atLeastOnce()).addMessage(isNull(), captor.capture());
+		return captor.getAllValues();
+	}
+
+	private List<FacesMessage> registerWithResult(StudentImportResultResponse response) {
+		UUID courseId = UUID.randomUUID();
+		selectCourseAndUser(courseId);
+		when(previewService.preview(any(InputStream.class))).thenReturn(
+				List.of(new StudentCsvPreviewRow(1, "A", "B", "A1", "a@x.com", "a", "2024", false, null)));
+		when(importService.enrollNow(any(), any(), any())).thenReturn(
+				new StudentImportService.ImportExecutionResult(response, List.of()));
+
+		TeacherStudentBean bean = newBean();
+		runWithFaces(() -> bean.handlePreviewUpload(uploadEvent(CSV)));
+		return runWithFacesMessages(bean::register);
 	}
 
 	private void selectCourseAndUser(UUID courseId) {
@@ -166,5 +203,30 @@ class TeacherStudentImportFlowTest {
 		TeacherStudentBean bean = newBean();
 		runWithFaces(bean::register);
 		verify(importService, never()).enrollNow(any(), any(), any());
+	}
+
+	@Test
+	void register_queuedProvisioningCopySaysWebRegistrationIsIndependent() {
+		StudentImportResultResponse response = StudentImportResultResponse.from(List.of(
+				new StudentImportRowOutcome(1, ImportOutcome.CREATED, "f1.import.row.created", "a")))
+				.withProvisioningOperationId(UUID.randomUUID());
+
+		List<String> summaries = registerWithResult(response).stream()
+				.map(FacesMessage::getSummary)
+				.toList();
+
+		assertThat(summaries).contains("f1.import.enrolledProvisioningQueued");
+	}
+
+	@Test
+	void register_noEligibleProvisioningCopySaysNothingWasQueued() {
+		StudentImportResultResponse response = StudentImportResultResponse.from(List.of(
+				new StudentImportRowOutcome(1, ImportOutcome.CREATED, "f1.import.row.created", "a")));
+
+		List<String> summaries = registerWithResult(response).stream()
+				.map(FacesMessage::getSummary)
+				.toList();
+
+		assertThat(summaries).contains("f1.import.enrolledWithoutProvisioning");
 	}
 }

@@ -43,4 +43,23 @@ class CourseStudentsFragmentFormTest {
 				.as("only the file-upload dialog may declare a form; everything else uses appShell")
 				.isLessThanOrEqualTo(1);
 	}
+
+	@Test
+	void provisioningRecoveryButtonIsTeacherOnlyAndUsesAmbientForm() throws Exception {
+		String xhtml = Files.readString(FRAGMENT);
+		int button = xhtml.indexOf("action=\"#{teacherStudentBean.requestProvisioning}\"");
+		int uploadFormEnd = xhtml.indexOf("</h:form>");
+
+		assertThat(button).as("provisioning recovery button must exist").isGreaterThan(-1);
+		assertThat(uploadFormEnd).isGreaterThan(-1);
+		assertThat(button)
+				.as("recovery button must be outside the upload dialog form and use appShell")
+				.isGreaterThan(uploadFormEnd);
+		assertThat(xhtml).contains("value=\"#{msg['f1.provision.request']}\"");
+		assertThat(xhtml).contains("action=\"#{teacherStudentBean.requestProvisioning}\"");
+		assertThat(xhtml).contains("rendered=\"#{not teacherStudentBean.readOnly}\"");
+		assertThat(xhtml.split("<h:form", -1).length - 1)
+				.as("adding recovery must not introduce a nested form")
+				.isLessThanOrEqualTo(1);
+	}
 }

@@ -91,7 +91,9 @@ class SshRecoveryFeedbackTest {
                 Mockito.mock(StudentEmailService.class),
                 Mockito.mock(CourseArchiveView.class),
                 passwordResetTokenService,
-                sshRecoveryEmailService);
+                sshRecoveryEmailService,
+                Mockito.mock(StudentProvisioningService.class),
+                Mockito.mock(StudentProvisioningView.class));
     }
 
     private ServerOperation approvedRecoveryOp() {

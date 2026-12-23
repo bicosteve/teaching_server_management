@@ -23,21 +23,29 @@ import org.springframework.web.server.ResponseStatusException;
 import cz.fit.tsm.dto.DeleteStudentsRequest;
 import cz.fit.tsm.dto.DeleteStudentsResponse;
 import cz.fit.tsm.dto.StudentImportResultResponse;
+import cz.fit.tsm.dto.StudentProvisioningResponse;
 import cz.fit.tsm.model.ServerOperation;
 import cz.fit.tsm.security.UserPrincipal;
 import cz.fit.tsm.service.StudentAccountDeletionService;
 import cz.fit.tsm.service.StudentImportService;
+import cz.fit.tsm.service.StudentProvisioningPayload;
+import cz.fit.tsm.service.StudentProvisioningService;
 
 /**
  * REST parallel surface for the student CSV import (the JSF UI is the primary
  * one). Accepts a multipart CSV and <em>enrols every valid row immediately</em>
- * (teacher owns registration — no admin approval), returning the import result:
- * counts and per-row outcomes. This mirrors the JSF Register action
+ * (teacher owns registration — no admin approval), returning the web import
+ * result: counts, per-row outcomes and the optional queued Linux provisioning
+ * operation id. This mirrors the JSF Register action
  * ({@code TeacherStudentBean.register} -> {@code enrollNow}) so both surfaces
- * have the same semantics. The generated credentials are deliberately not
- * returned here: they are a browser/session concern streamed by
+ * have the same semantics: web enrollment and a separate PENDING
+ * {@code PROVISION_STUDENTS} operation commit together, and credential emails
+ * are scheduled only after commit. The generated credentials are deliberately
+ * not returned here: they are a browser/session concern streamed by
  * {@link TeacherCredentialsDownloadController}, so no plaintext password ever
- * leaves through this API.
+ * leaves through this API. A separate provisioning-only recovery endpoint
+ * queues OS work for the current active roster without uploading CSV, changing
+ * enrollment or issuing credentials.
  */
 @RestController
 @RequestMapping("/api/teacher/courses/{courseId}/students")
@@ -47,11 +55,14 @@ public class TeacherStudentController {
 
 	private final StudentImportService studentImportService;
 	private final StudentAccountDeletionService studentAccountDeletionService;
+	private final StudentProvisioningService studentProvisioningService;
 
 	public TeacherStudentController(StudentImportService studentImportService,
-		StudentAccountDeletionService studentAccountDeletionService) {
+		StudentAccountDeletionService studentAccountDeletionService,
+		StudentProvisioningService studentProvisioningService) {
 		this.studentImportService = studentImportService;
 		this.studentAccountDeletionService = studentAccountDeletionService;
+		this.studentProvisioningService = studentProvisioningService;
 	}
 
 	@PreAuthorize("hasRole('TEACHER')")
@@ -69,6 +80,21 @@ public class TeacherStudentController {
 		catch (IOException ex) {
 			throw new UncheckedIOException("Failed to read uploaded CSV", ex);
 		}
+	}
+
+	/**
+	 * Queues a fresh OS-only provisioning recovery request for the course's
+	 * current ACTIVE student roster. Never uploads CSV, issues credentials or
+	 * modifies web enrollment; service ownership, archive and in-flight guards
+	 * are preserved as HTTP errors.
+	 */
+	@PreAuthorize("hasRole('TEACHER')")
+	@PostMapping(path = "/provision")
+	public StudentProvisioningResponse requestProvisioning(@AuthenticationPrincipal UserPrincipal principal,
+			@PathVariable UUID courseId) {
+		ServerOperation operation = studentProvisioningService.requestRecovery(courseId, principal.getId());
+		int targetCount = StudentProvisioningPayload.decode(operation.getPayload()).size();
+		return new StudentProvisioningResponse(operation.getId(), operation.getStatus(), targetCount);
 	}
 
 	@PreAuthorize("hasRole('TEACHER')")

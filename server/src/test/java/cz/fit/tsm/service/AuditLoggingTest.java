@@ -99,7 +99,9 @@ class AuditLoggingTest {
 				studentEmailService,
 				Mockito.mock(CourseArchiveView.class),
 				Mockito.mock(PasswordResetTokenService.class),
-				Mockito.mock(SshRecoveryEmailService.class));
+				Mockito.mock(SshRecoveryEmailService.class),
+				Mockito.mock(StudentProvisioningService.class),
+				Mockito.mock(StudentProvisioningView.class));
 		when(serverOperationRepository.save(any(ServerOperation.class)))
 				.thenAnswer(inv -> inv.getArgument(0));
 	}
@@ -173,6 +175,7 @@ class AuditLoggingTest {
 		Course course = new Course(UUID.randomUUID(), "C", "D", "2024", CourseStatus.APPROVED);
 		setIdViaReflection(course, COURSE_ID);
 		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.lockStatusById(OP_ID)).thenReturn(Optional.of("APPROVED"));
 		when(serverOperationCourseRepository.findByOperationId(OP_ID))
 				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
 		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
@@ -197,17 +200,23 @@ class AuditLoggingTest {
 		Course course = new Course(UUID.randomUUID(), "C", "D", "2024", CourseStatus.APPROVED);
 		setIdViaReflection(course, COURSE_ID);
 		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.lockStatusById(OP_ID)).thenReturn(Optional.of("APPROVED"));
 		when(serverOperationCourseRepository.findByOperationId(OP_ID))
 				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
 		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
 
 		List<IssuedCredential> creds = List.of(new IssuedCredential("a", "https://set/a"));
 		when(studentImportService.executeApproved(any(), any(), any()))
-				.thenReturn(new StudentImportService.ImportExecutionResult(null, creds));
+				.thenReturn(new StudentImportService.ImportExecutionResult(
+						new cz.fit.tsm.dto.StudentImportResultResponse(1, 0, 0, 0, 0,
+								List.of(new cz.fit.tsm.dto.StudentImportRowOutcome(1,
+										cz.fit.tsm.dto.ImportOutcome.CREATED, "ok", "a")), null),
+						creds));
 
 		service.reportExecutionFeedback(OP_ID, true, "ok", List.of("a"));
 
-		verify(studentEmailService).sendCredentialEmails(OP_ID, creds);
+		verify(studentEmailService).sendCredentialEmailsAfterCommit(OP_ID, creds);
+		verify(studentEmailService, never()).sendCredentialEmails(any(), any());
 	}
 
 	@Test
@@ -223,6 +232,7 @@ class AuditLoggingTest {
 		Course course = new Course(UUID.randomUUID(), "C", "D", "2024", CourseStatus.APPROVED);
 		setIdViaReflection(course, COURSE_ID);
 		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.lockStatusById(OP_ID)).thenReturn(Optional.of("APPROVED"));
 		when(serverOperationCourseRepository.findByOperationId(OP_ID))
 				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
 		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));

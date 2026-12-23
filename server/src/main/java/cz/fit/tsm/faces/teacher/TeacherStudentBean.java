@@ -36,16 +36,23 @@ import cz.fit.tsm.service.EnrollmentQueryService;
 import cz.fit.tsm.service.StudentAccountDeletionService;
 import cz.fit.tsm.service.StudentCsvPreviewService;
 import cz.fit.tsm.service.StudentImportService;
+import cz.fit.tsm.service.StudentProvisioningService;
 import cz.fit.tsm.service.csv.CsvFormatException;
 import jakarta.inject.Named;
 
 /**
- * Backs the teacher's "Manage Students" view: accepts a CSV upload, which
- * validates the rows and enqueues an admin-approval request for the selected
- * course (PR #18 C1) — no users are created here. Holds the upload preview plus
- * the set-password links from the most recent approved import so the teacher can
- * download them (re-downloadable for the session). The download carries
+ * Backs the teacher's "Manage Students" view: accepts a CSV upload, validates
+ * the rows for preview (creating no users), and lets the teacher immediately
+ * register the previewed rows for the selected course. Immediate registration
+ * commits web users/enrolments and credentials together with a separate PENDING
+ * Linux provisioning operation; credential emails are scheduled after commit.
+ * Holds the upload preview plus the set-password links from the most recent
+ * credential-bearing registration attempt so the teacher can download them
+ * (re-downloadable for the session). The download carries
  * {@code login,set_password_url} links, never plaintext passwords (PR #18 C3).
+ * Also exposes a separate provisioning-only recovery action for the selected
+ * course's current active roster; it never uploads CSV, changes enrollment or
+ * issues credentials.
  */
 @Named
 @Component
@@ -63,6 +70,7 @@ public class TeacherStudentBean implements Serializable {
 	private final StudentAccountDeletionService studentAccountDeletionService;
 	private final StudentCsvPreviewService previewService;
 	private final EmailSendLogRepository emailSendLogRepository;
+	private final StudentProvisioningService studentProvisioningService;
 
 	private StudentImportResultResponse result;
 	private List<StudentCsvPreviewRow> preview;
@@ -78,7 +86,8 @@ public class TeacherStudentBean implements Serializable {
 			@Lazy TeacherCourseBean courseBean,
 			StudentAccountDeletionService studentAccountDeletionService,
 			StudentCsvPreviewService previewService,
-			EmailSendLogRepository emailSendLogRepository) {
+			EmailSendLogRepository emailSendLogRepository,
+			StudentProvisioningService studentProvisioningService) {
 		this.studentImportService = studentImportService;
 		this.enrollmentQueryService = enrollmentQueryService;
 		this.homeBean = homeBean;
@@ -86,6 +95,7 @@ public class TeacherStudentBean implements Serializable {
 		this.studentAccountDeletionService = studentAccountDeletionService;
 		this.previewService = previewService;
 		this.emailSendLogRepository = emailSendLogRepository;
+		this.studentProvisioningService = studentProvisioningService;
 	}
 
 	@PreAuthorize("hasRole('TEACHER')")
@@ -119,9 +129,10 @@ public class TeacherStudentBean implements Serializable {
 	}
 
 	/**
-	 * Item 4: commits the previewed CSV. Enqueues a PENDING import of the SAME
-	 * file bytes the teacher previewed, then clears the preview so the screen
-	 * returns to its idle state. Does nothing when there is no active preview.
+	 * Item 4: commits the previewed CSV. Immediately registers the SAME file
+	 * bytes the teacher previewed (web enrolment plus a separate queued Linux
+	 * provisioning operation) and clears the preview so the screen returns to
+	 * its idle state. Does nothing when there is no active preview.
 	 */
 	@PreAuthorize("hasRole('TEACHER')")
 	public void register() {
@@ -137,10 +148,14 @@ public class TeacherStudentBean implements Serializable {
 		this.result = null;
 		try (InputStream in = new java.io.ByteArrayInputStream(pendingCsv)) {
 			// Teacher owns registration: enrol immediately (no admin approval).
-			// enrollNow does the real work, records a COMPLETED audit op, and
-			// sends the credential emails itself — so the bean needs no email wiring.
-			this.result = studentImportService.enrollNow(course.id(), user.id(), in).response();
-			Messages.info(Messages.get("f1.import.enrolled"));
+			// enrollNow records the COMPLETED web audit/credential op, queues
+			// separate Linux provisioning, and schedules credential emails after
+			// commit — so the bean needs no email wiring.
+			StudentImportResultResponse response = studentImportService.enrollNow(course.id(), user.id(), in).response();
+			this.result = response;
+			Messages.info(Messages.get(response.provisioningOperationId() != null
+					? "f1.import.enrolledProvisioningQueued"
+					: "f1.import.enrolledWithoutProvisioning"));
 			clearPreview();
 		}
 		catch (CsvFormatException ex) {
@@ -157,6 +172,35 @@ public class TeacherStudentBean implements Serializable {
 		catch (RuntimeException ex) {
 			log.error("register: immediate enroll failed course={}", course.id(), ex);
 			Messages.errorKey("f1.import.failed");
+		}
+	}
+
+	/**
+	 * Requests Linux provisioning for the selected course's currently ACTIVE
+	 * student roster via {@link StudentProvisioningService}. This is OS-only
+	 * recovery: it never uploads CSV, changes enrollment, issues credentials or
+	 * sends credential email. Service validation errors (empty roster, in-flight
+	 * duplicate, archived course) are surfaced through the existing JSF
+	 * message handling.
+	 */
+	@PreAuthorize("hasRole('TEACHER')")
+	public void requestProvisioning() {
+		UserResponse user = homeBean.getCurrentUser();
+		CourseResponse course = courseBean.getSelectedCourse();
+		if (user == null || course == null) {
+			Messages.errorKey("f1.provision.noCourse");
+			return;
+		}
+		try {
+			studentProvisioningService.requestRecovery(course.id(), user.id());
+			Messages.infoKey("f1.provision.requested");
+		}
+		catch (ResponseStatusException ex) {
+			Messages.error(ex.getReason() != null ? ex.getReason() : Messages.get("f1.provision.failed"));
+		}
+		catch (RuntimeException ex) {
+			log.error("requestProvisioning: recovery request failed course={}", course.id(), ex);
+			Messages.errorKey("f1.provision.failed");
 		}
 	}
 
@@ -228,11 +272,11 @@ public class TeacherStudentBean implements Serializable {
 	}
 
 	/**
-	 * The set-password links for the selected course's most recent COMPLETED
-	 * import, resolved on demand (never stashed), so the teacher sees the current
-	 * approved batch — not a stale one — and the download works in a later session
-	 * after an admin approves (PR #18 C2/C3). Empty when no course is selected or
-	 * nothing has completed.
+	 * The set-password links for the selected course's latest credential-bearing
+	 * registration attempt, resolved on demand (never stashed), so the teacher
+	 * sees the current committed batch — not a stale one — and the download works
+	 * in a later session. Empty when no course is selected or nothing issued
+	 * credentials.
 	 */
 	private List<IssuedCredential> currentCredentials() {
 		if (credentialsResolverForTest != null) {
@@ -339,8 +383,9 @@ public class TeacherStudentBean implements Serializable {
 		}
 	}
 	/**
-	 * The F6 send-status window rows for the teacher's latest completed import batch:
-	 * each student's email and whether their set-password-link email was SENT or FAILED.
+	 * The F6 send-status window rows for the teacher's latest credential-bearing
+	 * registration attempt: each student's email and whether their
+	 * set-password-link email was SENT or FAILED.
 	 * Resolved from the DB (not request state) so it survives a page reload. Empty when
 	 * there is no completed batch or no current user/course.
 	 */
@@ -350,7 +395,7 @@ public class TeacherStudentBean implements Serializable {
 		if (user == null || course == null) {
 			return List.of();
 		}
-		return studentImportService.latestCompletedImportOperationId(course.id(), user.id())
+		return studentImportService.latestCredentialImportOperationId(course.id(), user.id())
 				.map(opId -> emailSendLogRepository.findByOperationIdOrderBySentAtAsc(opId).stream()
 						.map(r -> new EmailSendLogView(r.getEmail(), r.getStatus(), r.getError()))
 						.toList())

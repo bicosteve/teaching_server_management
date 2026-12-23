@@ -164,7 +164,14 @@
 	</p:confirmDialog>
 
 	<p:card styleClass="mt-3">
-		<h2 class="text-base font-medium m-0 mb-3">#{msg['f1.roster.heading']}</h2>
+		<div class="flex align-items-center justify-content-between gap-2 flex-wrap mb-3">
+			<h2 class="text-base font-medium m-0">#{msg['f1.roster.heading']}</h2>
+			<p:commandButton value="#{msg['f1.provision.request']}" icon="pi pi-cog"
+				styleClass="ui-button-sm" process="@this"
+				action="#{teacherStudentBean.requestProvisioning}"
+				update="@this :appShell:appContent"
+				rendered="#{not teacherStudentBean.readOnly}"/>
+		</div>
 		<p:dataTable id="enrolledStudents" value="#{teacherStudentBean.enrolledStudents}" var="student"
 			stripedRows="true" styleClass="w-full" tableStyle="width:100%; table-layout:fixed"
 			emptyMessage="#{msg['f1.roster.empty']}">

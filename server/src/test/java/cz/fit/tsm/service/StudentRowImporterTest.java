@@ -335,4 +335,28 @@ class StudentRowImporterTest {
 				() -> importer.importRow(COURSE_ID, row(1, "A100", "sam@x.com", "sam")));
 		assertSame(boom, thrown, "importRow must propagate the persistence failure unchanged");
 	}
+
+	@Test
+	void importRowInRegistration_isMandatory_whileLegacyImportRowKeepsRequiresNew() throws Exception {
+		Method legacy = StudentRowImporter.class.getDeclaredMethod(
+				"importRow", UUID.class, ParsedStudentRow.class);
+		Method immediate = StudentRowImporter.class.getDeclaredMethod(
+				"importRowInRegistration", UUID.class, ParsedStudentRow.class);
+		Transactional immediateTx = immediate.getAnnotation(Transactional.class);
+		assertNotNull(immediateTx, "immediate registration row import must be @Transactional");
+		assertEquals(Propagation.MANDATORY, immediateTx.propagation(),
+				"immediate registration must join the caller's registration transaction");
+		Transactional legacyTx = legacy.getAnnotation(Transactional.class);
+		assertNotNull(legacyTx);
+		assertEquals(Propagation.REQUIRES_NEW, legacyTx.propagation(),
+				"legacy approval import keeps per-row isolation");
+	}
+
+	@Test
+	void importRowInRegistration_performsSameRowImportLogic() {
+		var result = importer.importRowInRegistration(COURSE_ID, row(1, "A100", "sam@x.com", "sam"));
+		assertEquals(ImportOutcome.CREATED, result.outcome().outcome());
+		assertNotNull(result.credential());
+		verify(userRepository).save(any(User.class));
+	}
 }
