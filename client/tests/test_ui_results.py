@@ -369,6 +369,51 @@ def test_app_reload_failure_surfaces_while_results_remain_visible() -> None:
 	assert app.state.status.startswith("Error:")
 
 
+def test_app_nonterminal_status_stays_checked_and_uncertain() -> None:
+	app = App("http://localhost:8080")
+	operation = _operation()
+	app.state.operations = [operation]
+	app.state.checked = {"op-1"}
+	client = Mock()
+	client.list_approved_operations.return_value = [operation]
+	client.report_execution_feedback.return_value = {
+		"status": "APPROVED",
+		"executionResult": "server raw secret",
+	}
+
+	_run_app(app, client, [{"message": "local ok", "success": True}])
+
+	result = app.state.results[0]
+	assert result.status == "APPROVED"
+	assert result.outcome == "uncertain"
+	assert "server raw secret" not in result.detail
+	assert app.state.checked == {"op-1"}
+	assert app.state.status == "Error: Run finished - 1 unconfirmed."
+
+
+def test_app_local_exception_reports_terminal_failed_status() -> None:
+	app = App("http://localhost:8080")
+	operation = _operation()
+	app.state.operations = [operation]
+	app.state.checked = {"op-1"}
+	client = Mock()
+	client.list_approved_operations.return_value = []
+	client.report_execution_feedback.return_value = {
+		"status": "FAILED",
+		"executionResult": "mkdir failed",
+	}
+
+	_run_app(app, client, RuntimeError("mkdir failed"))
+
+	result = app.state.results[0]
+	assert result.status == "FAILED"
+	assert result.outcome == "failure"
+	assert result.detail == "mkdir failed"
+	assert client.report_execution_feedback.call_args.kwargs["success"] is False
+	assert app.state.checked == set()
+	assert app.state.status.startswith("Error:")
+
+
 def _browse(app: App, keys: list[str]) -> str:
 	client = Mock()
 	client.base_url = "http://localhost:8080"

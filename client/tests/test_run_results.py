@@ -229,6 +229,22 @@ def test_completed_status_with_local_failure_is_not_reported_as_success() -> Non
 	assert "failure" in result.detail.lower()
 
 
+@pytest.mark.parametrize("status", ["APPROVED", "PENDING", "UNEXPECTED"])
+def test_nonterminal_server_status_is_uncertain_and_hides_raw_result(status: str) -> None:
+	result = feedback_result(
+		OP,
+		status=status,
+		execution_result="server raw secret",
+		local_detail="local ok",
+		local_failed=False,
+	)
+
+	assert result.status == status
+	assert result.outcome == "uncertain"
+	assert result.detail == "local ok"
+	assert "secret" not in result.detail
+
+
 def test_scan_upload_is_reported_and_scan_error_is_failure() -> None:
 	uploaded = scan_result(OP)
 	assert uploaded.status == "UPLOADED"
