@@ -7,13 +7,16 @@ submission directory per team (``2770`` setgid, ``root:<team-group>``).
 Standalone of CourseDirectoryManager (whose ``create`` raises on an existing
 directory): this handler does its own ``mkdir -p`` plus an unconditional
 re-``chown``/re-``chmod`` so re-running provisions nothing new and errors on
-nothing (idempotent). A folder whose Linux user (or team group) is missing is
-skipped and recorded in ``failed``; the run continues. Mirrors
-``TeamImportHandler`` for argv construction and failure isolation.
+nothing (idempotent). A folder whose Linux user (or team group) is absent is
+skipped and recorded in ``failed``; the run continues. Lookup infrastructure
+errors and filesystem failures are hard errors recorded in ``errors`` so the
+operation is reported failed. Mirrors ``TeamImportHandler`` for argv
+construction and failure isolation.
 """
 
 from __future__ import annotations
 
+import subprocess
 from typing import Any
 
 from config import (
@@ -39,6 +42,18 @@ from operations.shell import (
 	run_command,
 	run_sudo,
 )
+
+_LOOKUP_EXISTS = "EXISTS"
+_LOOKUP_ABSENT = "ABSENT"
+_LOOKUP_ERROR = "ERROR"
+_ERROR_DETAIL_MAX_LEN = 300
+
+
+def _bounded_error(detail: str) -> str:
+	text = detail.strip()
+	if len(text) <= _ERROR_DETAIL_MAX_LEN:
+		return text
+	return f"{text[: _ERROR_DETAIL_MAX_LEN - 3]}..."
 
 
 class ProvisionFoldersHandler(OperationHandler):
@@ -112,13 +127,29 @@ class ProvisionFoldersHandler(OperationHandler):
 			name = assignment["name"]
 			for login in assignment.get("logins", []):
 				if not STUDENT_LOGIN_PATTERN.fullmatch(login):
-					failed.append({"login": login, "error": f"Invalid login: {login!r}"})
-					continue
-				if not self._user_exists(login):
 					failed.append(
 						{
 							"login": login,
-							"error": f"assignments/{name}: no linux user {login!r} — skipped",
+							"error": _bounded_error(f"Invalid login: {login!r}"),
+						}
+					)
+					continue
+				user_status, lookup_error = self._lookup_status("passwd", login)
+				if user_status == _LOOKUP_ABSENT:
+					failed.append(
+						{
+							"login": login,
+							"error": _bounded_error(
+								f"assignments/{name}: no linux user {login!r} — skipped"
+							),
+						}
+					)
+					continue
+				if user_status == _LOOKUP_ERROR:
+					errors.append(
+						{
+							"login": login,
+							"error": _bounded_error(f"assignments/{name}: {lookup_error}"),
 						}
 					)
 					continue
@@ -134,7 +165,9 @@ class ProvisionFoldersHandler(OperationHandler):
 				except SudoAuthenticationError:
 					raise
 				except (ShellCommandError, ValueError) as exc:
-					errors.append({"login": login, "error": str(exc)})
+					errors.append(
+						{"login": login, "error": _bounded_error(str(exc))}
+					)
 					continue
 				created += 1
 				if login not in provisioned_logins:
@@ -147,13 +180,26 @@ class ProvisionFoldersHandler(OperationHandler):
 				try:
 					group = team_group_name(course_name, academic_year, team_name)
 				except ValueError as exc:
-					errors.append({"team": team_name, "error": str(exc)})
+					errors.append(
+						{"team": team_name, "error": _bounded_error(str(exc))}
+					)
 					continue
-				if not self._group_exists(group):
+				group_status, lookup_error = self._lookup_status("group", group)
+				if group_status == _LOOKUP_ABSENT:
 					failed.append(
 						{
 							"team": team_name,
-							"error": f"no linux group {group!r} — skipped",
+							"error": _bounded_error(f"no linux group {group!r} — skipped"),
+						}
+					)
+					continue
+				if group_status == _LOOKUP_ERROR:
+					errors.append(
+						{
+							"team": team_name,
+							"error": _bounded_error(
+								f"projects/{project_name}: {lookup_error}"
+							),
 						}
 					)
 					continue
@@ -171,7 +217,9 @@ class ProvisionFoldersHandler(OperationHandler):
 				except SudoAuthenticationError:
 					raise
 				except (ShellCommandError, ValueError) as exc:
-					errors.append({"team": team_name, "error": str(exc)})
+					errors.append(
+						{"team": team_name, "error": _bounded_error(str(exc))}
+					)
 					continue
 				for login in team.get("logins", []):
 					if login not in provisioned_logins:
@@ -188,17 +236,23 @@ class ProvisionFoldersHandler(OperationHandler):
 		}
 
 	@staticmethod
-	def _user_exists(login: str) -> bool:
+	def _lookup_status(database: str, key: str) -> tuple[str, str]:
+		try:
+			result = run_command([GETENT, database, key], timeout=GROUP_LOOKUP_TIMEOUT)
+		except subprocess.TimeoutExpired:
+			return (_LOOKUP_ERROR, f"getent {database} {key}: lookup timed out")
+		except (OSError, subprocess.SubprocessError, ValueError) as exc:
+			return (
+				_LOOKUP_ERROR,
+				_bounded_error(f"getent {database} {key}: {exc}"),
+			)
+		if result.returncode == 0:
+			return (_LOOKUP_EXISTS, "")
+		if result.returncode == 2:
+			return (_LOOKUP_ABSENT, "")
 		return (
-			run_command([GETENT, "passwd", login], timeout=GROUP_LOOKUP_TIMEOUT).returncode
-			== 0
-		)
-
-	@staticmethod
-	def _group_exists(group: str) -> bool:
-		return (
-			run_command([GETENT, "group", group], timeout=GROUP_LOOKUP_TIMEOUT).returncode
-			== 0
+			_LOOKUP_ERROR,
+			f"getent {database} {key}: infrastructure error (rc={result.returncode})",
 		)
 
 	@staticmethod
