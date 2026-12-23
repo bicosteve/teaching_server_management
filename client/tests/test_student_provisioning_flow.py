@@ -404,10 +404,7 @@ def test_provision_students_missing_course_group_fails_closed() -> None:
 
 
 def test_ui_run_checked_posts_provision_students_feedback() -> None:
-    """Cross-layer check: App.run_checked executes PROVISION_STUDENTS via dispatcher and posts feedback.
-
-    Note: PROV-03's general backend-status-response UI limitation remains unfixed here.
-    """
+    """Cross-layer check: App.run_checked executes PROVISION_STUDENTS via dispatcher and posts feedback."""
     app = App("http://localhost:8080")
     op = {
         "id": "op-prov-1",
@@ -432,3 +429,5 @@ def test_ui_run_checked_posts_provision_students_feedback() -> None:
     assert client.report_execution_feedback.call_args.kwargs["success"] is True
     assert client.report_execution_feedback.call_args.kwargs["provisioned_logins"] == ["student_a"]
     assert "Ran 1 operation(s) successfully" in app.state.status
+    assert app.state.results_visible is True
+    assert app.state.results[0].status == "COMPLETED"

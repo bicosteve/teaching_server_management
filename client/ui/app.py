@@ -14,7 +14,16 @@ from operations.shell import SudoAuthenticationError
 from ui.keys import mouse_tracking, read_key
 from ui.prompts import ask_login, ask_password
 from ui.render import build_screen
+from ui.run_results import (
+	RunResult,
+	feedback_result,
+	local_result_detail,
+	scan_result,
+	summarize_results,
+)
 from ui.state import UiState
+
+_TERMINAL_STATUSES = {"COMPLETED", "FAILED", "REJECTED"}
 
 
 def run_ui(base_url: str, username: str | None = None) -> int:
@@ -69,6 +78,18 @@ class App:
 				if key in ("q", "ctrl-c"):
 					return "quit"
 
+				if self.state.results_visible:
+					if key in ("esc", "backspace", "left"):
+						self.state.close_results()
+					elif key in ("up", "k"):
+						self.state.scroll_results(-1)
+					elif key in ("down", "j"):
+						self.state.scroll_results(1)
+					else:
+						continue
+					self.redraw(screen, client)
+					continue
+
 				if self.state.detail is not None:
 					if key in ("esc", "backspace", "left"):
 						self.state.close_detail()
@@ -93,6 +114,8 @@ class App:
 					self.state.toggle_all()
 				elif key in ("enter", "v", "l", "right"):
 					self.state.open_detail()
+				elif key in ("s", "S"):
+					self.state.open_results()
 				elif key in ("x", "X"):
 					return "run"
 				else:
@@ -143,10 +166,8 @@ class App:
 			return
 
 		dispatcher = OperationDispatcher()
-		ok = 0
-		failures: list[str] = []
+		run_results: list[RunResult] = []
 		for op in selected:
-			label = f"{op.get('type') or '?'}/{op.get('target') or op.get('id') or '?'}"
 			op_id = op.get("id")
 			try:
 				result = dispatcher.execute(op, sudo_password=sudo_password)
@@ -154,25 +175,34 @@ class App:
 				# Wrong sudo password is local-only; do not report failure to the server.
 				self.state.status = f"Error: sudo authentication failed - {exc}"
 				return
-			except Exception as exc:  
-				detail = str(exc)
-				feedback_error = self.try_report_feedback(
-					client, op_id, success=False, execution_result=detail
+			except Exception as exc:  # noqa: BLE001
+				local_detail = str(exc)
+				response, feedback_error = self.try_report_feedback(
+					client, op_id, success=False, execution_result=local_detail
 				)
-				if feedback_error:
-					detail = f"{detail}; feedback error: {feedback_error}"
-				failures.append(f"{label}: {detail}")
+				entry = feedback_result(
+					op,
+					status=_response_field(response, "status"),
+					execution_result=_response_field(response, "executionResult"),
+					local_detail=local_detail,
+					local_failed=True,
+					feedback_error=feedback_error,
+				)
+				run_results.append(entry)
+				if (
+					feedback_error is None
+					and entry.status in _TERMINAL_STATUSES
+					and op_id is not None
+				):
+					self.state.checked.discard(str(op_id))
 				continue
 
 			# SCAN_SUBMISSIONS is a read-only scan: its structured result goes to
 			# the dedicated scan-result endpoint, not the feedback endpoint.
 			if result.get("operation") == "SCAN_SUBMISSIONS":
 				scan_error = self.try_report_scan(client, op_id, result.get("results") or [])
-				if scan_error:
-					failures.append(f"{label}: local ok, scan report failed: {scan_error}")
-					continue
-				ok += 1
-				if op_id is not None:
+				run_results.append(scan_result(op, error=scan_error))
+				if scan_error is None and op_id is not None:
 					self.state.checked.discard(str(op_id))
 				continue
 
@@ -180,30 +210,35 @@ class App:
 			# flag (e.g. PROVISION_FOLDERS flips to False on hard mkdir/chown
 			# failures while still forwarding the folders it did provision).
 			# Default True preserves the contract for handlers without the flag.
-			handler_ok = result.get("success", True)
-			feedback_error = self.try_report_feedback(
-				client, op_id, success=handler_ok, execution_result=success_result(result),
-				provisioned_logins=result.get('provisioned_logins'),
+			handler_ok = bool(result.get("success", True))
+			response, feedback_error = self.try_report_feedback(
+				client,
+				op_id,
+				success=handler_ok,
+				execution_result=success_result(result),
+				provisioned_logins=result.get("provisioned_logins"),
 			)
-			if feedback_error:
-				failures.append(f"{label}: local ok, feedback failed: {feedback_error}")
-				continue
-			if not handler_ok:
-				failures.append(f"{label}: {success_result(result)}")
-				continue
-
-			ok += 1
-			if op_id is not None:
+			entry = feedback_result(
+				op,
+				status=_response_field(response, "status"),
+				execution_result=_response_field(response, "executionResult"),
+				local_detail=local_result_detail(result),
+				local_failed=not handler_ok,
+				feedback_error=feedback_error,
+			)
+			run_results.append(entry)
+			if (
+				feedback_error is None
+				and entry.status in _TERMINAL_STATUSES
+				and op_id is not None
+			):
 				self.state.checked.discard(str(op_id))
 
-		summary = (
-			f"Error: ran {ok}/{len(selected)} - {failures[0]}"
-			+ (f" (+{len(failures) - 1} more)" if len(failures) > 1 else "")
-			if failures
-			else f"Ran {ok} operation(s) successfully."
-		)
+		self.state.results = run_results
+		self.state.results_visible = True
+		self.state.results_scroll = 0
+		self.state.status = summarize_results(run_results)
 		self.reload(client, keep_status=True)
-		self.state.status = summary
 
 	def try_report_feedback(
 		self,
@@ -213,19 +248,21 @@ class App:
 		success: bool,
 		execution_result: str,
 		provisioned_logins: list[str] | None = None,
-	) -> str | None:
+	) -> tuple[dict[str, Any] | None, str | None]:
 		if operation_id is None:
-			return "missing operation id"
+			return None, "missing operation id"
 		try:
-			client.report_execution_feedback(
+			response = client.report_execution_feedback(
 				operation_id,
 				success=success,
 				execution_result=execution_result,
 				provisioned_logins=provisioned_logins,
 			)
-		except Exception as exc: # noqa: BLE001
-			return str(exc)
-		return None
+		except Exception as exc:  # noqa: BLE001
+			return None, str(exc)
+		if not isinstance(response, dict):
+			return None, "invalid server response"
+		return response, None
 
 	def try_report_scan(
 		self,
@@ -240,6 +277,12 @@ class App:
 		except Exception as exc:  # noqa: BLE001
 			return str(exc)
 		return None
+
+def _response_field(response: dict[str, Any] | None, field: str) -> Any:
+	if not isinstance(response, dict):
+		return None
+	return response.get(field)
+
 
 def success_result(result: dict[str, Any]) -> str:
 	message = result.get("message")
