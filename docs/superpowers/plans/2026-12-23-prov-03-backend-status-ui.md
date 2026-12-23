@@ -169,7 +169,8 @@
 - **Task 1 RED:** missing `ui.run_results` module; GREEN focused -> 15 passed.
 - **Task 2 RED:** missing `render` results API; GREEN focused -> 6 state/render tests passed.
 - **Task 3 RED:** pre-integration App run -> 9 failed, 20 passed; browse regression check against `d74405c` -> 1 failed; GREEN focused -> 93 passed.
-- **Full client:** 214 passed in 0.46s.
+- **Self-review test-gap fix pass:** added 3 parameterized non-terminal cases and 2 App tests (non-terminal status, local exception); the 2 App tests failed against `d74405c` (missing results) and passed after integration; focused -> 98 passed.
+- **Full client:** 219 passed in 0.46s.
 - **Full server:** 571 tests, 0 failures, 0 errors, `BUILD SUCCESS`.
 - **Diff check:** `git diff --check` clean.
 - **Limitations:** mock-backed client boundaries and existing server suite only; no real SSH/Linux provisioning, production, or fresh-environment verification performed.

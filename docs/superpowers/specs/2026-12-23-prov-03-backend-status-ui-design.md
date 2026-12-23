@@ -124,8 +124,9 @@ No server production or test code change is required. Existing `ServerOperationF
   - Task 2 state/render tests against missing exports: collection failed with `ImportError` for `RESULTS_HOTKEYS`; after implementation 6 passed.
   - Task 3 App integration tests against pre-integration `App`: 9 failed, 20 passed, including server `FAILED` masked as `Ran 1 operation(s) successfully.`
   - Browse keys regression check against Task 2 commit `d74405c` in a disposable detached worktree: 1 failed because `s` did not open results; after integration it passed.
-- **Focused client:** `/tmp/opencode/tsm05-venv/bin/python -m pytest tests/test_run_results.py tests/test_ui_results.py tests/test_student_provisioning_flow.py tests/test_team_reconciliation.py -q` (from `client/`) -> 93 passed in 0.32s.
-- **Full client:** `/tmp/opencode/tsm05-venv/bin/python -m pytest -q` (from `client/`) -> 214 passed in 0.46s.
+  - Self-review test-gap fix pass added 3 parameterized non-terminal-status cases and 2 App tests (non-terminal status, local exception); both App tests failed against pre-integration `d74405c`, then passed.
+- **Focused client:** `/tmp/opencode/tsm05-venv/bin/python -m pytest tests/test_run_results.py tests/test_ui_results.py tests/test_student_provisioning_flow.py tests/test_team_reconciliation.py -q` (from `client/`) -> 98 passed in 0.25s.
+- **Full client:** `/tmp/opencode/tsm05-venv/bin/python -m pytest -q` (from `client/`) -> 219 passed in 0.46s.
 - **Full server (guard-protected PostgreSQL/Maven runner):** `python3 /tmp/opencode/prov01-tests.py suite` -> 571 tests, 0 failures, 0 errors; `BUILD SUCCESS`.
 - **Diff check:** `git diff --check` clean.
 - **Limitations:** server production/test code unchanged; UI and feedback/scan boundaries verified with mocks and the existing server suite. No live terminal session, production, fresh environment, or real SSH/Linux provisioning was exercised.
