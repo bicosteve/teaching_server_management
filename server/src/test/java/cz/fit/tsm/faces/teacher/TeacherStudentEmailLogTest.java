@@ -51,7 +51,8 @@ class TeacherStudentEmailLogTest {
 				courseBean,
 				Mockito.mock(StudentAccountDeletionService.class),
 				Mockito.mock(StudentCsvPreviewService.class),
-				logRepository);
+				logRepository,
+				Mockito.mock(cz.fit.tsm.service.StudentProvisioningService.class));
 	}
 
 	@Test

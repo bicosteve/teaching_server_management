@@ -50,7 +50,8 @@ class TeacherStudentPreviewTest {
 				mock(TeacherCourseBean.class),
 				mock(StudentAccountDeletionService.class),
 				previewService,
-				mock(cz.fit.tsm.repository.EmailSendLogRepository.class));
+				mock(cz.fit.tsm.repository.EmailSendLogRepository.class),
+				mock(cz.fit.tsm.service.StudentProvisioningService.class));
 	}
 
 	private static FileUploadEvent uploadEventWithBytes() {
