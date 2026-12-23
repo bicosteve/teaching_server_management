@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from ui.run_results import RunResult
+
 
 @dataclass
 class UiState:
@@ -14,6 +16,27 @@ class UiState:
 	detail: dict[str, Any] | None = None
 	detail_scroll: int = 0
 	status: str | None = None
+	results: list[RunResult] = field(default_factory=list)
+	results_visible: bool = False
+	results_scroll: int = 0
+
+	def open_results(self) -> None:
+		if not self.results:
+			self.status = "No run results yet."
+			return
+		self.results_visible = True
+		self.results_scroll = 0
+		self.detail = None
+		self.detail_scroll = 0
+		self.status = None
+
+	def close_results(self) -> None:
+		self.results_visible = False
+		self.results_scroll = 0
+		self.status = None
+
+	def scroll_results(self, delta: int) -> None:
+		self.results_scroll = max(0, self.results_scroll + delta)
 
 	def clamp_cursor(self) -> None:
 		self.cursor = min(self.cursor, max(0, len(self.operations) - 1))

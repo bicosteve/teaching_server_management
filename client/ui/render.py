@@ -11,10 +11,12 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from ui.run_results import RunResult, result_counts, safe_text
 from ui.state import UiState, op_id
 
-LIST_HOTKEYS = "Space Check   a All/None   Up/Down Move   Enter Detail   x Run   r Refresh   q Quit"
+LIST_HOTKEYS = "Space Check   a All/None   Up/Down Move   Enter Detail   x Run   s Results   r Refresh   q Quit"
 DETAIL_HOTKEYS = "Up/Down Scroll   Esc Back   q Quit"
+RESULTS_HOTKEYS = "Up/Down Scroll   Esc Back   q Quit"
 DASH = "-"
 
 
@@ -48,7 +50,10 @@ def build_screen(
 	layout["header"].update(Panel(header, border_style="cyan", padding=(0, 1)))
 
 	body_height = max(1, height - 5)
-	if state.detail is None:
+	if state.results_visible:
+		layout["body"].update(results_body(state, body_height, width))
+		layout["footer"].update(Text(f" {RESULTS_HOTKEYS}", style="bold white on dark_blue"))
+	elif state.detail is None:
 		layout["body"].update(operations_body(state, body_height))
 		layout["footer"].update(Text(f" {LIST_HOTKEYS}", style="bold white on dark_blue"))
 	else:
@@ -57,6 +62,93 @@ def build_screen(
 
 	layout["status"].update(status_line(state.status))
 	return layout
+
+
+def results_body(state: UiState, body_height: int, width: int) -> RenderableType:
+	if not state.results:
+		return Align.center(
+			Panel("[yellow]No run results yet.[/yellow]", border_style="yellow", width=48),
+			vertical="middle",
+		)
+	inner_width = max(16, width - 4)
+	lines = results_lines(state.results, inner_width)
+	visible = max(1, body_height - 2)
+	max_scroll = max(0, len(lines) - visible)
+	state.results_scroll = min(state.results_scroll, max_scroll)
+	window = lines[state.results_scroll : state.results_scroll + visible]
+
+	counts = result_counts(state.results)
+	parts: list[str] = []
+	if counts["success"]:
+		parts.append(f"{counts['success']} completed")
+	if counts["failure"]:
+		parts.append(f"{counts['failure']} failed")
+	if counts["reported"]:
+		parts.append(f"{counts['reported']} uploaded")
+	if counts["uncertain"]:
+		parts.append(f"{counts['uncertain']} unconfirmed")
+	if not parts:
+		parts.append(f"{len(state.results)} result(s)")
+	title = "Run results | " + ", ".join(parts)
+	if max_scroll:
+		lo = state.results_scroll + 1
+		hi = state.results_scroll + len(window)
+		title = f"{title}  ({lo}-{hi}/{len(lines)})"
+
+	return Panel(
+		Group(*window) if window else Text(""),
+		title=title,
+		border_style="yellow",
+		padding=(0, 1),
+	)
+
+
+def results_lines(results: list[RunResult], width: int) -> list[Text]:
+	lines: list[Text] = []
+	label_w = min(10, max(4, width // 4))
+	row_width = max(1, width - label_w - 2)
+
+	def add_labeled(label: str, value: str, *, style: str = "bold dim") -> None:
+		rows = soft_wrap(value, row_width)
+		lines.append(
+			Text.assemble((f"{label:<{label_w}}", style), ("  ", ""), (rows[0], ""))
+		)
+		pad = f"{'':<{label_w}}  "
+		lines.extend(Text(pad + row) for row in rows[1:])
+
+	for result in results:
+		status = safe_text(result.status, max(4, min(40, width // 3))) or DASH
+		heading = safe_text(f"{result.operation_type} / {result.target}")
+		prefix = f"{status}  "
+		heading_width = max(1, width - len(prefix))
+		rows = soft_wrap(heading, heading_width)
+		lines.append(
+			Text.assemble(
+				(prefix, status_style(status, result.outcome)),
+				(rows[0], "bold"),
+			)
+		)
+		pad = " " * len(prefix)
+		lines.extend(
+			Text.assemble((pad, ""), (row, "bold")) for row in rows[1:]
+		)
+		add_labeled("Id", result.operation_id or DASH)
+		add_labeled("Status", status)
+		add_labeled("Detail", result.detail or DASH)
+		lines.append(Text(""))
+	return lines
+
+
+def status_style(status: str, outcome: str) -> str:
+	if status == "COMPLETED" and outcome == "success":
+		return "bold green"
+	if outcome == "failure" or status in {"FAILED", "REJECTED"}:
+		return "bold red"
+	if status == "UPLOADED":
+		return "bold cyan"
+	if outcome == "uncertain" or status in {"UNCONFIRMED", "UNKNOWN"}:
+		return "bold yellow"
+	return "bold yellow"
 
 
 def operations_body(state: UiState, body_height: int) -> RenderableType:
