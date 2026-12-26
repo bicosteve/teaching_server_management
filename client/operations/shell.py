@@ -67,7 +67,7 @@ def run_sudo(command: list[str], password: str) -> None:
 	stderr = completed.stderr or ""
 	stdout = completed.stdout or ""
 	if is_sudo_auth_failure(stderr, stdout):
-		raise SudoAuthenticationError((stderr or stdout).strip() or "incorrect sudo password")
+		raise SudoAuthenticationError(sudo_auth_messages(stderr))
 	raise ShellCommandError(
 		reported,
 		completed.returncode,
@@ -94,7 +94,7 @@ def run_sudo_with_content(command: list[str], password: str, content: str) -> No
 	stderr = completed.stderr or ""
 	stdout = completed.stdout or ""
 	if is_sudo_auth_failure(stderr, stdout):
-		raise SudoAuthenticationError((stderr or stdout).strip() or "incorrect sudo password")
+		raise SudoAuthenticationError(sudo_auth_messages(stderr))
 	raise ShellCommandError(
 		reported,
 		completed.returncode,
@@ -104,14 +104,54 @@ def run_sudo_with_content(command: list[str], password: str, content: str) -> No
 
 
 def is_sudo_auth_failure(stderr: str, stdout: str = "") -> bool:
-	text = f"{stderr}\n{stdout}".lower()
-	return any(
-		hint in text
-		for hint in (
-			"incorrect password",
-			"sorry, try again",
-			"a password is required",
-			"authentication failure",
-			"authentication failed",
-		)
-	)
+    """check whether sudo authentication failed."""
+
+    #store known authentication error messages
+    messages = (
+        "incorrect password",
+        "sorry, try again",
+        "a password is required",
+        "no password was provided",  # New error message
+        "authentication failure",
+        "authentication failed",
+    )
+
+    #inspects stderr and process each line separately
+    for line in stderr.lower().splitlines():
+        line = line.strip().rstrip(".")
+
+        #remove the sudo prompt if present
+        if line.startswith("[sudo] password for "):
+            line = line.partition(":")[2].strip()
+
+        #Remove the sudo prefix if present
+        if line.startswith("sudo:"):
+            line = line.removeprefix("sudo:").strip()
+
+        #check for an authentication message
+        if line in messages:
+            return True
+
+        #messages containing failed password attempts
+        count, _, message = line.partition(" ")
+
+        if count.isdigit() and message in ("incorrect password attempt","incorrect password attempts"):
+            return True
+
+    return False
+
+def sudo_auth_messages(stderr: str) -> str:
+    """Return a message explaining the sudo authentication error."""
+
+    #this only recognizes sudo authentication errors
+    text = "/n".join(line.lower() for line in stderr.splitlines() if is_sudo_auth_failure(line))
+
+    #incorrect password
+    if "incorrect password" in text or "sorry, try again" in text:
+        return "Incorrect sudo password. Please try again."
+
+    #Missing password
+    if "no password was provided" in text or "a password is required" in text:
+        return "No sudo password was provided."
+
+    return "Unable to authenticate. Check your credentials."
