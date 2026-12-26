@@ -78,3 +78,7 @@ When a Linux provisioning operation fails, times out, or experiences partial suc
 - **Coordinated Rollout:** Server and client runner must be upgraded together.
 - **Old Client Downgrade Caveat:** Clients older than PROV-01 do not recognize `PROVISION_STUDENTS` operations and will reject them as `Unsupported operation: PROVISION_STUDENTS`. Old clients must be upgraded before approving new provisioning work.
 - **Test Environment Note:** All automated unit and integration tests utilize simulated boundary mocks or disposable database containers; no real privileged Linux commands execute during test execution.
+
+## Login policy
+
+Student accounts are SFTP-only (no shell, no home). How the server is set up for that, and how a student gets access, is in [student-login-policy.md](student-login-policy.md).

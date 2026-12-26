@@ -9,7 +9,9 @@ import subprocess
 from config import (
     GETENT,
     GROUP_LOOKUP_TIMEOUT,
+    STUDENT_LOGIN_GROUP,
     STUDENT_LOGIN_PATTERN,
+    STUDENT_SHELL,
     USERADD,
     USERDEL,
     USERMOD,
@@ -92,7 +94,7 @@ def _provision_accounts(
         if not user_exists:
             try:
                 run_sudo(
-                    [USERADD, "-M", "-s", "/usr/sbin/nologin", login],
+                    [USERADD, "-M", "-U", "-s", STUDENT_SHELL, login],
                     sudo_password,
                 )
             except SudoAuthenticationError:
@@ -101,10 +103,11 @@ def _provision_accounts(
                 failed.append({"login": login, "error": str(exc)})
                 continue
 
-        # Add to course group (always, even for existing users).
+        # Add to the course group and to the SFTP policy group (always, even for existing
+        # users, so accounts created before the policy existed get it on the next run).
         try:
             run_sudo(
-                [USERMOD, "-aG", group, login],
+                [USERMOD, "-aG", f"{group},{STUDENT_LOGIN_GROUP}", login],
                 sudo_password,
             )
         except SudoAuthenticationError:

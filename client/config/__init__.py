@@ -40,6 +40,12 @@ USERADD = "/usr/sbin/useradd"
 USERMOD = "/usr/sbin/usermod"
 USERDEL = "/usr/sbin/userdel"
 
+# PROV-05 student login policy: students are SFTP-only. Their accounts have no home and a
+# nologin shell, and belong to this group; the sshd "Match Group" block installed by
+# client/scripts/setup-student-sftp.sh keys on it. The setup script creates the group.
+STUDENT_LOGIN_GROUP = "tsm-students"
+STUDENT_SHELL = "/usr/sbin/nologin"
+
 # Student login validation (Linux username constraints).
 STUDENT_LOGIN_PATTERN = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 
