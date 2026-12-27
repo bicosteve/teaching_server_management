@@ -83,13 +83,16 @@ class SubmissionScanHandler(OperationHandler):
                 raise ValueError(f"Invalid login in {where}: {login!r}")
 
     def execute(self, params: dict[str, Any], *, sudo_password: str) -> dict:
-        # sudo_password is accepted for dispatcher symmetry but never used — the
-        # scan is read-only.
+        # sudo_password is accepted for dispatcher symmetry but never used: the scan is
+        # read-only, so the account running the client has to be able to read the folders.
         scan = params["scan"]
         course_name = scan["course_name"]
         academic_year = scan["academic_year"]
 
         results: list[dict[str, Any]] = []
+        # folders we could not look into. They get no result entry at all, so the server keeps
+        # whatever it recorded before instead of being told "not submitted".
+        unreadable: list[str] = []
 
         for assignment in scan.get("assignments", []):
             assignment_id = assignment["id"]
@@ -97,6 +100,9 @@ class SubmissionScanHandler(OperationHandler):
             for login in assignment.get("logins", []):
                 path = assignment_submission_path(course_name, academic_year, name, login)
                 submitted, submitted_at = self._scan(path)
+                if submitted is None:
+                    unreadable.append(str(path))
+                    continue
                 results.append(
                     {
                         "track": "assignment",
@@ -116,6 +122,9 @@ class SubmissionScanHandler(OperationHandler):
                 team_name = team["team_name"]
                 path = team_submission_path(course_name, academic_year, project_name, team_name)
                 submitted, submitted_at = self._scan(path)
+                if submitted is None:
+                    unreadable.append(str(path))
+                    continue
                 results.append(
                     {
                         "track": "project",
@@ -127,35 +136,58 @@ class SubmissionScanHandler(OperationHandler):
                     }
                 )
 
+        if unreadable and not results:
+            # Nothing could be checked, so don't pretend the scan worked.
+            raise RuntimeError(
+                f"None of the {len(unreadable)} submission folder(s) could be read "
+                f"(permission denied or I/O error), for example {unreadable[0]}. "
+                "Run the scan from an account that can read them, such as root. "
+                "The stored submissions were left unchanged."
+            )
+
         return {
             "operation": "SCAN_SUBMISSIONS",
             "results": results,
-            "message": self._summary(results),
+            "unreadable": unreadable,
+            "message": self._summary(results, unreadable),
         }
 
     @staticmethod
-    def _scan(path: Path) -> tuple[bool, str | None]:
-        """Read-only: True + newest content mtime if the folder is non-empty."""
+    def _scan(path: Path) -> tuple[bool | None, str | None]:
+        """Read-only: True + newest content mtime if the folder is non-empty.
+
+        Returns (None, None) when the folder cannot be read (permission denied, I/O error).
+        That is "unknown", not "not submitted": the server clears the stored submission for
+        every ``submitted: false`` entry, so reporting an unreadable folder as not submitted
+        would erase a submission that was recorded earlier.
+        """
         newest: float | None = None
+        unreadable_entries = 0
         try:
             with os.scandir(str(path)) as entries:
                 for entry in entries:
                     try:
                         mtime = entry.stat().st_mtime
                     except OSError:
+                        unreadable_entries += 1
                         continue
                     if newest is None or mtime > newest:
                         newest = mtime
         except (FileNotFoundError, NotADirectoryError):
+            # not provisioned yet: nothing has been submitted
             return False, None
         except OSError:
-            return False, None
+            return None, None
         if newest is None:
-            return False, None
+            # empty folder, unless we simply could not look at what is inside it
+            return (None, None) if unreadable_entries else (False, None)
         submitted_at = datetime.fromtimestamp(newest, tz=timezone.utc).isoformat()
         return True, submitted_at
 
     @staticmethod
-    def _summary(results: list[dict[str, Any]]) -> str:
+    def _summary(results: list[dict[str, Any]], unreadable: list[str]) -> str:
         submitted = sum(1 for r in results if r.get("submitted"))
-        return f"Scanned {len(results)} folder(s); {submitted} submitted."
+        message = f"Scanned {len(results)} folder(s); {submitted} submitted."
+        if unreadable:
+            message += f" {len(unreadable)} folder(s) could not be read and were left unchanged."
+        return message
