@@ -67,10 +67,13 @@ versions.
 
 ## Limits and open decisions
 
-- **Credentials are still manual.** There is no Linux password and no automatic way for students to submit a
-  key. The original assignment says passwords are sent by e-mail; we chose keys for SFTP because the account
-  has no usable password and the e-mail delivery is planned last. Options: students upload the key in the web
-  app (a new feature), or an administrator creates a password hash per student and sends it by e-mail.
+- **Credentials.** SFTP is the transport. Students still need a credential to authenticate: today an SSH
+  public key installed by an administrator (`install-student-key.sh`). A Linux password would work the same
+  way with SFTP. How credentials reach students (e-mail over SMTP, web-app key upload, or by hand) is a
+  separate step, planned last.
+- **Shared team folders:** files uploaded over SFTP get mode `0644`. A teammate cannot overwrite them, but
+  can delete and re-upload them (`internal-sftp -u 007` does not solve this because a umask can only remove
+  permissions).
 - **Deleting a student** removes the account but not `/etc/ssh/authorized_keys/<login>`: delete that file by hand.
 - Students can list the names of folders they cannot open (the parent folders are readable). Their content is protected.
 - Account recovery and the F18 SSH-lockout cron are unrelated to this policy: students never get a shell.
