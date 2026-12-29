@@ -9,8 +9,10 @@ import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 import cz.fit.tsm.model.Course;
+import cz.fit.tsm.model.EnrollmentStatus;
 import cz.fit.tsm.model.Project;
 import cz.fit.tsm.model.User;
+import cz.fit.tsm.model.UserStatus;
 import cz.fit.tsm.repository.CourseRepository;
 import cz.fit.tsm.repository.EnrollmentRepository;
 import cz.fit.tsm.repository.ProjectRepository;
@@ -30,8 +32,8 @@ import cz.fit.tsm.service.csv.ParsedTeamRow;
  * Target-only group_scope attestations let the client reject namespace collisions
  * without exposing the global course/team inventory in shared responses.
  *
- * <p>A row whose {@code admission_number} is unknown or not enrolled in the
- * project's course is simply omitted here; it surfaces as an ERROR at feedback
+ * <p>A row whose {@code admission_number} is unknown or not actively enrolled in the
+ * project's course (a withdrawn enrollment counts as not enrolled) is simply omitted here; it surfaces as an ERROR at feedback
  * time (Task 8). This component — not the DTO — touches the repositories.
  */
 @Component
@@ -72,7 +74,7 @@ public class TeamProvisioningView {
             if (user == null) {
                 continue;
             }
-            if (!enrollmentRepository.existsByCourseIdAndStudentId(course.getId(), user.getId())) {
+            if (!isActiveInCourse(course.getId(), user)) {
                 continue;
             }
             // Only the login — no admission_number, email, or name (PII invariant).
@@ -95,5 +97,20 @@ public class TeamProvisioningView {
         block.put("teams", teamBlocks);
         block.put("group_scope", groupScope.build(projectId, teams.keySet()));
         return block;
+    }
+
+    /**
+     * A student only counts as a member while both the account and the enrollment in THIS course
+     * are ACTIVE. Withdrawn enrollments are kept as history, so asking "does a row exist" would
+     * still resolve students who were removed from the course, and the client would add them to
+     * the Linux team group. Same rule as {@link StudentProvisioningView}.
+     */
+    private boolean isActiveInCourse(UUID courseId, User user) {
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            return false;
+        }
+        return enrollmentRepository.findByCourseIdAndStudentId(courseId, user.getId())
+                .map(enrollment -> enrollment.getStatus() == EnrollmentStatus.ACTIVE)
+                .orElse(false);
     }
 }

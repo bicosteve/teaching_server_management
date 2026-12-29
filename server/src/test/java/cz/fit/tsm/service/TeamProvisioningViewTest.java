@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import cz.fit.tsm.model.Course;
+import cz.fit.tsm.model.Enrollment;
 import cz.fit.tsm.model.Project;
 import cz.fit.tsm.model.User;
 import cz.fit.tsm.model.UserRole;
@@ -68,8 +69,10 @@ class TeamProvisioningViewTest {
         when(userRepository.findByAdmissionNumber("A1")).thenReturn(Optional.of(ann));
         when(userRepository.findByAdmissionNumber("A2")).thenReturn(Optional.empty());
         when(userRepository.findByAdmissionNumber("A3")).thenReturn(Optional.of(bob));
-        when(enrollmentRepository.existsByCourseIdAndStudentId(COURSE_ID, ANN_ID)).thenReturn(true);
-        when(enrollmentRepository.existsByCourseIdAndStudentId(COURSE_ID, BOB_ID)).thenReturn(true);
+        when(enrollmentRepository.findByCourseIdAndStudentId(COURSE_ID, ANN_ID))
+                .thenReturn(Optional.of(new Enrollment(COURSE_ID, ANN_ID)));
+        when(enrollmentRepository.findByCourseIdAndStudentId(COURSE_ID, BOB_ID))
+                .thenReturn(Optional.of(new Enrollment(COURSE_ID, BOB_ID)));
 
         // Positional rows exactly as TeamImportPayload.encode produces them:
         // [rowNumber, teamName, admissionNumber].
@@ -117,6 +120,61 @@ class TeamProvisioningViewTest {
         // be present regardless of its value.
         assertEquals(java.util.Set.of("login"), alphaMembers.get(0).keySet());
         assertEquals(java.util.Set.of("login"), betaMembers.get(0).keySet());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void build_omitsWithdrawnStudents_butKeepsTheTeam() {
+        // The enrollment row stays as history after a withdrawal.
+        Enrollment withdrawn = new Enrollment(COURSE_ID, BOB_ID);
+        withdrawn.withdraw(java.time.Instant.now());
+        when(enrollmentRepository.findByCourseIdAndStudentId(COURSE_ID, BOB_ID)).thenReturn(Optional.of(withdrawn));
+
+        Map<String, Object> block = view.build(payload, PROJECT_ID);
+
+        List<Map<String, Object>> teams = (List<Map<String, Object>>) block.get("teams");
+        assertEquals(2, teams.size(), "the team is still created, just without the withdrawn student");
+        Map<String, Object> beta = teams.get(1);
+        assertEquals("Beta", beta.get("team_name"));
+        assertEquals(0, ((List<Map<String, Object>>) beta.get("members")).size());
+        // the active student of the other team is untouched
+        assertEquals(1, ((List<Map<String, Object>>) teams.get(0).get("members")).size());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void build_omitsStudentsWhoseAccountIsNoLongerActive() {
+        UUID carlId = UUID.randomUUID();
+        User carl = new User("Carl", "Cook", "carl@example.com", "x", UserRole.STUDENT, "carl",
+                UserStatus.MARKED_FOR_REMOVAL, "A4", "2026");
+        setId(carl, carlId);
+        when(userRepository.findByAdmissionNumber("A4")).thenReturn(Optional.of(carl));
+        // still ACTIVE in the course, but the account is marked for removal
+        when(enrollmentRepository.findByCourseIdAndStudentId(COURSE_ID, carlId))
+                .thenReturn(Optional.of(new Enrollment(COURSE_ID, carlId)));
+        Map<String, Object> withCarl = Map.of("rows", List.of(
+                Arrays.asList(1, "Alpha", "A1"),
+                Arrays.asList(2, "Alpha", "A4"),
+                Arrays.asList(3, "Beta", "A3")), "errors", List.of());
+
+        Map<String, Object> block = view.build(withCarl, PROJECT_ID);
+
+        List<Map<String, Object>> alphaMembers = (List<Map<String, Object>>)
+                ((List<Map<String, Object>>) block.get("teams")).get(0).get("members");
+        assertEquals(1, alphaMembers.size());
+        assertEquals("ann", alphaMembers.get(0).get("login"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void build_omitsKnownStudentsWithNoEnrollmentInTheCourse() {
+        // Bob exists but has no enrollment row in this course at all.
+        when(enrollmentRepository.findByCourseIdAndStudentId(COURSE_ID, BOB_ID)).thenReturn(Optional.empty());
+
+        Map<String, Object> block = view.build(payload, PROJECT_ID);
+
+        List<Map<String, Object>> teams = (List<Map<String, Object>>) block.get("teams");
+        assertEquals(0, ((List<Map<String, Object>>) teams.get(1).get("members")).size());
     }
 
     private static void setId(Object target, UUID id) {
