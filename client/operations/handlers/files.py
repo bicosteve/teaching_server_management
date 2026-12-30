@@ -19,7 +19,9 @@ from operations.handlers.groups import slugify
 from operations.shell import run_sudo
 
 FILE_PERMISSION = {
-	# team folders: members write inside them
+	# Despite the name this is the TEAM folder mode (workspace and submission): the team group
+	# writes inside. The course folder itself uses COURSE_DIR. Kept as is: renaming would touch
+	# every test that pins it.
 	"COURSE_GROUP_ONLY": "2770",
 	# the course folder itself: course members only pass through it to reach their own folders,
 	# so they get read+search but cannot create anything at this level
