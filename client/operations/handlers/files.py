@@ -19,7 +19,13 @@ from operations.handlers.groups import slugify
 from operations.shell import run_sudo
 
 FILE_PERMISSION = {
+	# Despite the name this is the TEAM folder mode (workspace and submission): the team group
+	# writes inside. The course folder itself uses COURSE_DIR. Kept as is: renaming would touch
+	# every test that pins it.
 	"COURSE_GROUP_ONLY": "2770",
+	# the course folder itself: course members only pass through it to reach their own folders,
+	# so they get read+search but cannot create anything at this level
+	"COURSE_DIR": "2750",
 	"PRIVATE_USER_ONLY": "0700",
 	"FIREWALL_DIR": "0750",
 	"FIREWALL_FILE": "0640",
@@ -193,7 +199,7 @@ class CourseDirectoryManager:
 	@staticmethod
 	def _secure(path: Path, group_name: str, sudo_password: str) -> None:
 		run_sudo([CHOWN, f"root:{group_name}", str(path)], sudo_password)
-		run_sudo([CHMOD, FILE_PERMISSION["COURSE_GROUP_ONLY"], str(path)], sudo_password)
+		run_sudo([CHMOD, FILE_PERMISSION["COURSE_DIR"], str(path)], sudo_password)
 
 	@staticmethod
 	def _rmdir_if_empty(year_dir: Path, sudo_password: str) -> None:
