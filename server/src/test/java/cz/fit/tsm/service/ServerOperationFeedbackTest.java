@@ -633,6 +633,30 @@ class ServerOperationFeedbackTest {
 		verify(courseRepository, never()).save(any(Course.class));
 	}
 
+	/**
+	 * A failing client run of the read-only SCAN_SUBMISSIONS must not push the linked course to
+	 * FAILED: the scan links the course directly but never owns its status. Regression for the
+	 * generic failure branch, which used to flip every directly-linked course.
+	 */
+	@Test
+	void scanSubmissions_failure_marksFailed_courseStatusUntouched() {
+		ServerOperation op = approvedOp(ServerOperationType.SCAN_SUBMISSIONS);
+		Course course = new Course(UUID.randomUUID(), "PA1", null, "2026/2027", CourseStatus.SYNCED);
+		setIdViaReflection(course, COURSE_ID);
+
+		when(serverOperationRepository.findById(OP_ID)).thenReturn(Optional.of(op));
+		when(serverOperationRepository.save(any(ServerOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(serverOperationCourseRepository.findByOperationId(OP_ID))
+				.thenReturn(Optional.of(new ServerOperationCourse(OP_ID, COURSE_ID)));
+		when(courseRepository.findById(COURSE_ID)).thenReturn(Optional.of(course));
+
+		service.reportExecutionFeedback(OP_ID, false, "scan could not read the folders", List.of());
+
+		assertEquals(ServerOperationStatus.FAILED, op.getStatus());
+		assertEquals(CourseStatus.SYNCED, course.getStatus());
+		verify(courseRepository, never()).save(any(Course.class));
+	}
+
 	/** UNARCHIVE_COURSE success clears archived_at on the linked course. */
 	@Test
 	void unarchiveCourse_success_clearsArchivedAt() {

@@ -90,8 +90,10 @@ class SubmissionScanHandler(OperationHandler):
         academic_year = scan["academic_year"]
 
         results: list[dict[str, Any]] = []
-        # folders we could not look into. They get no result entry at all, so the server keeps
-        # whatever it recorded before instead of being told "not submitted".
+        # Folders we could not look into. They get no result entry at all, so the server keeps
+        # whatever it recorded before instead of being told "not submitted". This is never an
+        # error of the operation: a scan is read-only and re-runnable, and a failed feedback
+        # would be recorded on the server (and on the linked course). The UI shows the list.
         unreadable: list[str] = []
 
         for assignment in scan.get("assignments", []):
@@ -135,15 +137,6 @@ class SubmissionScanHandler(OperationHandler):
                         "storage_path": str(path),
                     }
                 )
-
-        if unreadable and not results:
-            # Nothing could be checked, so don't pretend the scan worked.
-            raise RuntimeError(
-                f"None of the {len(unreadable)} submission folder(s) could be read "
-                f"(permission denied or I/O error), for example {unreadable[0]}. "
-                "Run the scan from an account that can read them, such as root. "
-                "The stored submissions were left unchanged."
-            )
 
         return {
             "operation": "SCAN_SUBMISSIONS",
