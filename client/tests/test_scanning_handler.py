@@ -138,3 +138,117 @@ def test_dispatcher_registers_scan_submissions():
     dispatcher = OperationDispatcher()
     assert "SCAN_SUBMISSIONS" in dispatcher.handlers
     assert isinstance(dispatcher.handlers["SCAN_SUBMISSIONS"], SubmissionScanHandler)
+
+
+# --- unreadable folders: "unknown" must never be reported as "not submitted" ---------------
+
+
+def _two_students() -> dict:
+    return {
+        "scan": {
+            "course_name": "PA1",
+            "academic_year": "2026/2027",
+            "assignments": [{"id": ASSIGNMENT_ID, "name": "Lab 1", "logins": ["ann", "bob"]}],
+            "projects": [],
+        }
+    }
+
+
+def _scandir_where(unreadable_login: str):
+    """os.scandir stand-in: ann's folder raises PermissionError, every other folder has a file."""
+    from unittest.mock import MagicMock
+
+    def fake(path):
+        if f"/{unreadable_login}" in path:
+            raise PermissionError(13, "Permission denied", path)
+        listing = MagicMock()
+        listing.__enter__.return_value = [_entry(1_700_000_000.0)]
+        return listing
+
+    return fake
+
+
+def test_unreadable_folder_is_left_out_not_reported_as_not_submitted(handler):
+    with patch("operations.handlers.scanning.os.scandir", side_effect=_scandir_where("ann")):
+        result = handler.execute(_two_students(), sudo_password="unused")
+
+    assert _result_for(result, "student_login", "ann") is None
+    bob = _result_for(result, "student_login", "bob")
+    assert bob is not None and bob["submitted"] is True
+    assert len(result["unreadable"]) == 1 and "ann" in result["unreadable"][0]
+    assert "could not be read" in result["message"]
+
+
+def test_scan_reports_when_no_folder_can_be_read_without_raising(handler, assignment_params):
+    # Raising would turn into a failed feedback on the server (and on the linked course).
+    with patch("operations.handlers.scanning.os.scandir", side_effect=PermissionError(13, "denied")):
+        result = handler.execute(assignment_params, sudo_password="unused")
+
+    assert result["results"] == []
+    assert len(result["unreadable"]) == 1
+    assert "could not be read" in result["message"]
+
+
+def test_folder_whose_entries_cannot_be_inspected_is_unknown(handler, assignment_params):
+    from unittest.mock import MagicMock
+
+    def deny():
+        raise PermissionError(13, "denied")
+
+    broken = SimpleNamespace(stat=deny)
+    listing = MagicMock()
+    listing.__enter__.return_value = [broken]
+    with patch("operations.handlers.scanning.os.scandir", return_value=listing):
+        result = handler.execute(assignment_params, sudo_password="unused")
+
+    assert result["results"] == []
+    assert len(result["unreadable"]) == 1
+
+
+def test_one_unreadable_entry_does_not_hide_a_readable_one(handler, assignment_params):
+    from unittest.mock import MagicMock
+
+    def deny():
+        raise PermissionError(13, "denied")
+
+    listing = MagicMock()
+    listing.__enter__.return_value = [SimpleNamespace(stat=deny), _entry(1_700_000_000.0)]
+    with patch("operations.handlers.scanning.os.scandir", return_value=listing):
+        result = handler.execute(assignment_params, sudo_password="unused")
+
+    row = _result_for(result, "student_login", "ann")
+    assert row is not None and row["submitted"] is True
+    assert result["unreadable"] == []
+
+
+def test_mixed_missing_and_unreadable_folders(handler):
+    """A folder that does not exist is 'not submitted'; one we cannot read is left out."""
+    from unittest.mock import MagicMock
+
+    def fake(path):
+        if "/ann" in path:
+            raise PermissionError(13, "Permission denied", path)
+        if "/bob" in path:
+            raise FileNotFoundError(2, "No such file", path)
+        listing = MagicMock()
+        listing.__enter__.return_value = [_entry(1_700_000_000.0)]
+        return listing
+
+    params = _two_students()
+    params["scan"]["assignments"][0]["logins"] = ["ann", "bob", "cleo"]
+    with patch("operations.handlers.scanning.os.scandir", side_effect=fake):
+        result = handler.execute(params, sudo_password="unused")
+
+    assert _result_for(result, "student_login", "ann") is None
+    assert _result_for(result, "student_login", "bob")["submitted"] is False
+    assert _result_for(result, "student_login", "cleo")["submitted"] is True
+    assert len(result["unreadable"]) == 1
+
+
+def test_missing_folder_is_still_simply_not_submitted(handler, assignment_params):
+    with patch("operations.handlers.scanning.os.scandir", side_effect=FileNotFoundError):
+        result = handler.execute(assignment_params, sudo_password="unused")
+
+    row = _result_for(result, "student_login", "ann")
+    assert row is not None and row["submitted"] is False
+    assert result["unreadable"] == []

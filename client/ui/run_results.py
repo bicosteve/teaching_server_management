@@ -283,7 +283,13 @@ def feedback_result(
 	)
 
 
-def scan_result(operation: dict[str, Any], *, error: str | None = None) -> RunResult:
+def scan_result(
+	operation: dict[str, Any],
+	*,
+	error: str | None = None,
+	unreadable: list[str] | None = None,
+	uploaded: int = 0,
+) -> RunResult:
 	operation_id, operation_type, target = _operation_fields(operation)
 	if error is not None:
 		return RunResult(
@@ -293,6 +299,33 @@ def scan_result(operation: dict[str, Any], *, error: str | None = None) -> RunRe
 			status="UNCONFIRMED",
 			detail=safe_text(f"Scan result upload failed: {safe_text(error)}"),
 			outcome="failure",
+		)
+	unreadable = unreadable or []
+	if unreadable and uploaded == 0:
+		# nothing was readable, so nothing was uploaded and the server still has its old data
+		return RunResult(
+			operation_id=operation_id,
+			operation_type=operation_type,
+			target=target,
+			status="UNREADABLE",
+			detail=safe_text(
+				f"None of the {len(unreadable)} submission folder(s) could be read (for example "
+				f"{unreadable[0]}). Nothing was uploaded and the stored submissions are unchanged. "
+				"Run the scan from an account that can read the folders, such as root."
+			),
+			outcome="failure",
+		)
+	if unreadable:
+		return RunResult(
+			operation_id=operation_id,
+			operation_type=operation_type,
+			target=target,
+			status="PARTIAL",
+			detail=safe_text(
+				f"Scan result uploaded for {uploaded} folder(s); {len(unreadable)} folder(s) could not be "
+				f"read and were left unchanged (for example {unreadable[0]})."
+			),
+			outcome="uncertain",
 		)
 	return RunResult(
 		operation_id=operation_id,

@@ -200,9 +200,16 @@ class App:
 			# SCAN_SUBMISSIONS is a read-only scan: its structured result goes to
 			# the dedicated scan-result endpoint, not the feedback endpoint.
 			if result.get("operation") == "SCAN_SUBMISSIONS":
-				scan_error = self.try_report_scan(client, op_id, result.get("results") or [])
-				run_results.append(scan_result(op, error=scan_error))
-				if scan_error is None and op_id is not None:
+				scan_rows = result.get("results") or []
+				unreadable = result.get("unreadable") or []
+				nothing_readable = bool(unreadable) and not scan_rows
+				# With nothing readable there is nothing to upload: skip the call, keep the stored data.
+				scan_error = None if nothing_readable else self.try_report_scan(client, op_id, scan_rows)
+				run_results.append(
+					scan_result(op, error=scan_error, unreadable=unreadable, uploaded=len(scan_rows))
+				)
+				# stay checked on errors and when nothing could be read, so a re-run is one keypress
+				if scan_error is None and not nothing_readable and op_id is not None:
 					self.state.checked.discard(str(op_id))
 				continue
 

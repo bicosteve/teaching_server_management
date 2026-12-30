@@ -425,9 +425,12 @@ public class ServerOperationService {
 				applySuccessfulExecution(operation);
 			}
 		}
-		else if (operation.getType() == ServerOperationType.PROVISION_FOLDERS) {
+		else if (operation.getType() == ServerOperationType.PROVISION_FOLDERS
+				|| operation.getType() == ServerOperationType.SCAN_SUBMISSIONS) {
 			// Failure: mark FAILED but leave the linked course untouched —
-			// folder provisioning never owns course status.
+			// folder provisioning and the read-only submission scan never own course
+			// status (both are excluded from ownsCourseStatus), so a failing client run
+			// must not flip the course to FAILED through the generic branch below.
 			operation.markFailed(result);
 		}
 		else if (operation.getType() == ServerOperationType.WRITE_FIREWALL_RULES) {
