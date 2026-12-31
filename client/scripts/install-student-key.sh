@@ -3,19 +3,25 @@
 # directory, so keys live in a root-owned folder the student can't change.
 #
 #   sudo ./install-student-key.sh <login> <public-key-file>
+#
+# Settings (environment), same names and meaning as in setup-student-sftp.sh:
+#   STUDENT_LOGIN_GROUP (default tsm-students), STUDENT_KEYS_DIR (default /etc/ssh/authorized_keys)
 set -euo pipefail
 
-STUDENT_GROUP="${STUDENT_GROUP:-tsm-students}"
-KEYS_DIR="${KEYS_DIR:-/etc/ssh/authorized_keys}"
-login="${1:-}"
-keyfile="${2:-}"
+STUDENT_LOGIN_GROUP="${STUDENT_LOGIN_GROUP:-tsm-students}"
+STUDENT_KEYS_DIR="${STUDENT_KEYS_DIR:-/etc/ssh/authorized_keys}"
+MIN_RSA_BITS=3072
 
-[[ $EUID -eq 0 ]] || { echo "Run as root (sudo)." >&2; exit 1; }
+[[ $# -eq 2 ]] || { echo "Usage: $0 <login> <public-key-file>" >&2; exit 2; }
+login="$1"
+keyfile="$2"
+
 [[ "$login" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "Invalid login." >&2; exit 2; }
 [[ -f "$keyfile" ]] || { echo "Key file not found: $keyfile" >&2; exit 2; }
+[[ $EUID -eq 0 ]] || { echo "Run as root (sudo)." >&2; exit 1; }
 getent passwd "$login" >/dev/null || { echo "No such user: $login" >&2; exit 1; }
-id -nG "$login" | tr ' ' '\n' | grep -qx "$STUDENT_GROUP" \
-    || { echo "$login is not in the $STUDENT_GROUP group (was the student provisioned?)." >&2; exit 1; }
+id -nG "$login" | tr ' ' '\n' | grep -qx "$STUDENT_LOGIN_GROUP" \
+    || { echo "$login is not in the $STUDENT_LOGIN_GROUP group (was the student provisioned?)." >&2; exit 1; }
 
 # Keep only "<type> <key>" from the first line: no options such as command= can sneak in.
 read -r keytype keydata _ < "$keyfile" || true
@@ -24,8 +30,14 @@ read -r keytype keydata _ < "$keyfile" || true
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 printf '%s %s\n' "$keytype" "$keydata" > "$tmp"
-ssh-keygen -l -f "$tmp" >/dev/null 2>&1 || { echo "That is not a valid public key." >&2; exit 1; }
+fingerprint="$(ssh-keygen -l -f "$tmp" 2>/dev/null)" || { echo "That is not a valid public key." >&2; exit 1; }
 
-install -d -m 755 -o root -g root "$KEYS_DIR"
-install -m 644 -o root -g root "$tmp" "$KEYS_DIR/$login"
-echo "Key installed for $login ($(ssh-keygen -l -f "$tmp" | cut -d' ' -f1-2))."
+# RSA is legacy: accept it only when it is long enough. ed25519 and ecdsa have no such issue.
+bits="${fingerprint%% *}"
+if [[ "$keytype" == ssh-rsa ]] && (( bits < MIN_RSA_BITS )); then
+    echo "RSA key too short ($bits bits, need at least $MIN_RSA_BITS). Ask for an ed25519 key." >&2; exit 1
+fi
+
+install -d -m 755 -o root -g root "$STUDENT_KEYS_DIR"
+install -m 644 -o root -g root "$tmp" "$STUDENT_KEYS_DIR/$login"
+echo "Key installed for $login ($(cut -d' ' -f1,4 <<<"$fingerprint"))."

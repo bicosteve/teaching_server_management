@@ -34,14 +34,16 @@ from operations.shell import (
 
 
 class _UsermodLockHandler(OperationHandler):
-    """Shared base: run ``usermod <flag>`` over each present login, best-effort.
+    """Shared base: run the usermod commands of :meth:`_commands` over each present login.
 
-    Subclasses set :attr:`operation`, :attr:`flag` (``--lock`` / ``--unlock``)
-    and :attr:`verb` (``locked`` / ``unlocked``) for the result message.
+    Subclasses set :attr:`operation` and :attr:`verb` (for the result message) and define the
+    commands. ``--lock`` only edits the password hash, and student accounts have none, so it
+    changes nothing for them: public-key SFTP keeps working. The account **expiry date** is
+    what blocks key logins too (sshd asks PAM about the account, and PAM refuses an expired
+    one; with ``UsePAM no`` that check is skipped).
     """
 
     operation: str
-    flag: str
     verb: str
 
     def validate(self, params: dict[str, Any]) -> None:
@@ -56,6 +58,10 @@ class _UsermodLockHandler(OperationHandler):
         for login in logins:
             if not isinstance(login, str) or not STUDENT_LOGIN_PATTERN.fullmatch(login):
                 raise ValueError(f"Invalid login: {login!r}")
+
+    def _commands(self, login: str) -> list[tuple[list[str], str | None]]:
+        """(argv, tolerated) pairs; ``tolerated`` is stderr text that still counts as success."""
+        raise NotImplementedError
 
     def execute(self, params: dict[str, Any], *, sudo_password: str) -> dict:
         logins: list[str] = params["provisioning"]["logins"]
@@ -82,7 +88,12 @@ class _UsermodLockHandler(OperationHandler):
                 continue
 
             try:
-                run_sudo([USERMOD, self.flag, login], sudo_password)
+                for command, tolerated in self._commands(login):
+                    try:
+                        run_sudo(command, sudo_password)
+                    except ShellCommandError as exc:
+                        if tolerated is None or tolerated not in str(exc):
+                            raise
             except SudoAuthenticationError:
                 raise
             except ShellCommandError as exc:
@@ -108,16 +119,31 @@ class _UsermodLockHandler(OperationHandler):
 
 
 class ArchiveCourseHandler(_UsermodLockHandler):
-    """Lock each ACTIVE enrolled student's OS account for an ARCHIVE_COURSE op."""
+    """Lock and expire each ACTIVE enrolled student's OS account for an ARCHIVE_COURSE op."""
 
     operation = "ARCHIVE_COURSE"
-    flag = "--lock"
     verb = "locked"
+
+    def _commands(self, login: str) -> list[tuple[list[str], str | None]]:
+        return [
+            ([USERMOD, "--lock", login], None),
+            # 1 = 1970-01-02, i.e. already expired: PAM then refuses password and key logins
+            ([USERMOD, "--expiredate", "1", login], None),
+        ]
 
 
 class UnarchiveCourseHandler(_UsermodLockHandler):
-    """Unlock each ACTIVE enrolled student's OS account for an UNARCHIVE_COURSE op."""
+    """Clear the expiry and unlock each student's OS account for an UNARCHIVE_COURSE op."""
 
     operation = "UNARCHIVE_COURSE"
-    flag = "--unlock"
     verb = "unlocked"
+
+    def _commands(self, login: str) -> list[tuple[list[str], str | None]]:
+        return [
+            ([USERMOD, "--expiredate", "-1", login], None),
+            # An account with no password hash (every key-only student) has nothing to unlock:
+            # usermod answers "would result in a passwordless account". shadow 4.13 (Ubuntu
+            # 24.04) still exits 0 and the expiry is what restores access; other versions may
+            # exit non-zero, so that one message is never treated as a failure.
+            ([USERMOD, "--unlock", login], "passwordless account"),
+        ]

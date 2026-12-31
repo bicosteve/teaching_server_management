@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from config import USERDEL
+from config import RM, STUDENT_KEYS_DIR, USERDEL
 from operations.handlers.students import StudentDeleteHandler, StudentImportHandler
 from operations.shell import ShellCommandError, SudoAuthenticationError
 
@@ -202,17 +202,19 @@ def test_present_login_deleted(delete_handler: StudentDeleteHandler, single_dele
         assert result["provisioned_logins"] == ["student_a"]
         assert result["failed"] == []
         assert "removed 1/1" in result["message"]
-        assert mock_run_sudo.call_count == 1
+        assert mock_run_sudo.call_count == 2
         command: list[str] = mock_run_sudo.call_args_list[0][0][0]
         assert command == [USERDEL, "--", "student_a"]
         assert "-r" not in command
+        # the SSH key goes with the account, or a recreated login would inherit it
+        assert mock_run_sudo.call_args_list[1][0][0] == [RM, "-f", "--", f"{STUDENT_KEYS_DIR}/student_a"]
 
 
 # ── (b) Already-gone login → idempotent success, no run_sudo ──────────
 
 
 def test_already_gone_login_is_idempotent(delete_handler: StudentDeleteHandler, single_delete_params: dict) -> None:
-    """getent passwd rc != 0 → login in deleted, run_sudo NOT called."""
+    """getent passwd rc != 0 → no userdel, but a leftover key file is still removed."""
     with (
         patch("operations.handlers.students.run_command", return_value=Mock(returncode=2)) as mock_run_cmd,
         patch("operations.handlers.students.run_sudo") as mock_run_sudo,
@@ -222,7 +224,9 @@ def test_already_gone_login_is_idempotent(delete_handler: StudentDeleteHandler, 
         assert result["provisioned_logins"] == ["student_a"]
         assert result["failed"] == []
         assert "removed 1/1" in result["message"]
-        mock_run_sudo.assert_not_called()
+        # an earlier run (or an older client) may have removed the account but not the key
+        mock_run_sudo.assert_called_once()
+        assert mock_run_sudo.call_args[0][0] == [RM, "-f", "--", f"{STUDENT_KEYS_DIR}/student_a"]
 
 
 # ── (c) ShellCommandError on one login → that login failed, others deleted ──
@@ -249,7 +253,8 @@ def test_partial_delete_one_fails(delete_handler: StudentDeleteHandler, delete_p
         assert len(result["failed"]) == 1
         assert result["failed"][0]["login"] == "student_b"
         assert "error" in result["failed"][0]
-        assert mock_run_sudo.call_count == 2
+        # student_a: userdel + key removal; student_b: userdel fails, so no key removal
+        assert mock_run_sudo.call_count == 3
 
 
 # ── (d) SudoAuthenticationError → re-raises ───────────────────────────
@@ -333,3 +338,26 @@ def test_delete_execute_time_revalidation_failure(delete_handler: StudentDeleteH
         assert result["provisioned_logins"] == []
         mock_run_cmd.assert_not_called()
         mock_run_sudo.assert_not_called()
+
+
+# ── SSH key revocation on delete ──────────────────────────────────────
+
+
+def test_failed_key_removal_keeps_the_login_for_a_retry(
+    delete_handler: StudentDeleteHandler, single_delete_params: dict
+) -> None:
+    """Account gone but key file not removable → reported failed, so the server offers it again."""
+
+    def sudo(command: list[str], password: str) -> None:
+        if command[0] == RM:
+            raise ShellCommandError(command=command, returncode=1, stderr="rm: cannot remove: Read-only file system")
+
+    with (
+        patch("operations.handlers.students.run_command", return_value=Mock(returncode=0)),
+        patch("operations.handlers.students.run_sudo", side_effect=sudo),
+    ):
+        result = delete_handler.execute(single_delete_params, sudo_password="password123")
+
+    assert result["provisioned_logins"] == []
+    assert result["failed"][0]["login"] == "student_a"
+    assert "SSH key" in result["failed"][0]["error"]
