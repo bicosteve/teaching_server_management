@@ -329,6 +329,62 @@ def test_app_scan_upload_is_uploaded_not_completed() -> None:
 	assert "successfully" not in app.state.status
 
 
+def test_app_scan_with_nothing_readable_uploads_nothing_and_keeps_checked() -> None:
+	app = App("http://localhost:8080")
+	operation = _operation("op-scan", "SCAN_SUBMISSIONS", "Intro to Python")
+	app.state.operations = [operation]
+	app.state.checked = {"op-scan"}
+	client = Mock()
+	client.list_approved_operations.return_value = [operation]
+
+	_run_app(
+		app,
+		client,
+		[{
+			"operation": "SCAN_SUBMISSIONS",
+			"results": [],
+			"unreadable": ["/srv/x/assignments/lab-1/ann", "/srv/x/assignments/lab-1/bob"],
+			"message": "Scanned 0 folder(s); 0 submitted. 2 folder(s) could not be read and were left unchanged.",
+		}],
+	)
+
+	client.report_scan_result.assert_not_called()  # the server keeps what it had
+	client.report_execution_feedback.assert_not_called()  # and no FAILED feedback is recorded
+	result = app.state.results[0]
+	assert result.status == "UNREADABLE"
+	assert result.outcome == "failure"
+	assert "None of the 2" in result.detail and "/lab-1/ann" in result.detail
+	assert app.state.checked == {"op-scan"}
+
+
+def test_app_scan_partial_unreadable_is_visible_to_the_operator() -> None:
+	app = App("http://localhost:8080")
+	operation = _operation("op-scan", "SCAN_SUBMISSIONS", "Intro to Python")
+	app.state.operations = [operation]
+	app.state.checked = {"op-scan"}
+	client = Mock()
+	client.list_approved_operations.return_value = [operation]
+	client.report_scan_result.return_value = None
+
+	_run_app(
+		app,
+		client,
+		[{
+			"operation": "SCAN_SUBMISSIONS",
+			"results": [{"track": "assignment", "assignment_id": "a", "student_login": "bob", "submitted": True}],
+			"unreadable": ["/srv/x/assignments/lab-1/ann"],
+			"message": "Scanned 1 folder(s); 1 submitted. 1 folder(s) could not be read and were left unchanged.",
+		}],
+	)
+
+	client.report_scan_result.assert_called_once()
+	result = app.state.results[0]
+	assert result.status == "PARTIAL"
+	assert result.outcome == "uncertain"
+	assert "1 folder(s)" in result.detail and "/lab-1/ann" in result.detail
+	assert app.state.checked == set()
+
+
 def test_app_scan_report_failure_keeps_checked_and_reports_error() -> None:
 	app = App("http://localhost:8080")
 	operation = _operation("op-scan", "SCAN_SUBMISSIONS", "Intro to Python")

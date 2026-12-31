@@ -31,11 +31,12 @@ from operations.base import OperationHandler
 from operations.handlers.courses import require_str
 from operations.handlers.files import (
 	FILE_PERMISSION,
+	course_directory_path,
 	assignment_submission_path,
 	team_submission_path,
 	team_workspace_path,
 )
-from operations.handlers.groups import team_group_name
+from operations.handlers.groups import course_group_name, team_group_name
 from operations.shell import (
 	ShellCommandError,
 	SudoAuthenticationError,
@@ -225,6 +226,12 @@ class ProvisionFoldersHandler(OperationHandler):
 					if login not in provisioned_logins:
 						provisioned_logins.append(login)
 
+		# `mkdir -p` above creates a missing course folder with the process defaults and leaves an
+		# older 2770 one as it is. Securing it here makes sure it ends up root:<course group> 2750,
+		# and repairs courses created before that mode existed whenever they are provisioned again.
+		if created:
+			self._secure_course_root(course_name, academic_year, sudo_password, errors)
+
 		message = self._summary(created, failed, errors)
 		return {
 			"operation": "PROVISION_FOLDERS",
@@ -254,6 +261,23 @@ class ProvisionFoldersHandler(OperationHandler):
 			_LOOKUP_ERROR,
 			f"getent {database} {key}: infrastructure error (rc={result.returncode})",
 		)
+
+	@staticmethod
+	def _secure_course_root(
+		course_name: str,
+		academic_year: str,
+		sudo_password: str,
+		errors: list[dict[str, str]],
+	) -> None:
+		try:
+			path = str(course_directory_path(course_name, academic_year))
+			group = course_group_name(course_name, academic_year)
+			run_sudo([CHOWN, f"root:{group}", path], sudo_password)
+			run_sudo([CHMOD, FILE_PERMISSION["COURSE_DIR"], path], sudo_password)
+		except SudoAuthenticationError:
+			raise
+		except (ShellCommandError, ValueError) as exc:
+			errors.append({"course": course_name, "error": _bounded_error(f"course folder: {exc}")})
 
 	@staticmethod
 	def _summary(

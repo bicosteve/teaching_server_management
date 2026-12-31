@@ -79,6 +79,24 @@ When a Linux provisioning operation fails, times out, or experiences partial suc
 - **Old Client Downgrade Caveat:** Clients older than PROV-01 do not recognize `PROVISION_STUDENTS` operations and will reject them as `Unsupported operation: PROVISION_STUDENTS`. Old clients must be upgraded before approving new provisioning work.
 - **Test Environment Note:** All automated unit and integration tests utilize simulated boundary mocks or disposable database containers; no real privileged Linux commands execute during test execution.
 
-## Login policy
+## Course folder permissions (2750)
 
-Student accounts are SFTP-only (no shell, no home). How the server is set up for that, and how a student gets access, is in [student-login-policy.md](student-login-policy.md).
+The course folder (`<FILES_ROOT>/<year>/<course>`) is `root:<course group>` with mode **2750**: members of the course group can
+pass through it and list it, but cannot create, rename or delete anything at that level. Team folders are the exception
+(`2770`, the team group writes there), and each student's own assignment folder is `0700` for that student.
+
+- **New courses** get 2750 when they are created or renamed.
+- **Folder provisioning** (`PROVISION_FOLDERS`) secures the course folder again after creating the child folders, so a missing
+  course folder is not left with default permissions and an old 2770 one is repaired the next time the course is provisioned.
+- **Courses that existed before this change** keep 2770 until one of the above happens. Repair them in one go, as root:
+  ```bash
+  sudo client/scripts/tighten-course-dirs.sh            # dry run, prints what would change
+  sudo client/scripts/tighten-course-dirs.sh --apply
+  ```
+  It only touches `<year>/<course>` folders owned by `root` and a `c-*` group whose mode is exactly 2770, reports everything else
+  and can be run again safely.
+- **Parent folders** must be traversable by the course group: `<FILES_ROOT>` and the year folder are `root`-owned with mode 755
+  (the student SFTP setup creates `<FILES_ROOT>` like that). The SFTP check in the end-to-end script walks a student, who is not
+  root, from the files root to their own folder through the course folder.
+- **Listing:** 2750 lets course members see the names of the course's folders (`assignments`, `projects`). If they should only pass
+  through, use 2710 instead, at the price that students have to know the exact path of their folder.
