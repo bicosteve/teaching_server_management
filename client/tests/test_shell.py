@@ -10,6 +10,8 @@ from operations.shell import (
     ShellCommandError,
     SudoAuthenticationError,
     run_sudo_with_content,
+    is_sudo_auth_failure,
+    sudo_auth_messages,
 )
 
 
@@ -40,3 +42,42 @@ def test_run_sudo_with_content_raises_shell_error_on_failure():
     ):
         with pytest.raises(ShellCommandError):
             run_sudo_with_content(["/usr/bin/tee", "/path/file"], "pw", "CONTENT")
+
+# Sudo error classification and diagnostics (PROV-04).
+def test_incorrect_password():
+    assert is_sudo_auth_failure("sudo: 1 incorrect password attempt")
+
+
+def test_missing_password():
+    assert is_sudo_auth_failure("sudo: no password was provided")
+
+
+def test_unrelated_command_error():
+    assert not is_sudo_auth_failure("usermod: authentication failed")
+
+
+def test_ignore_stdout():
+    assert not is_sudo_auth_failure("", "authentication failed")
+
+
+def test_incorrect_password_message():
+    assert sudo_auth_messages("Sorry, try again.") == (
+        "Incorrect sudo password. Please try again."
+    )
+
+
+def test_missing_password_message():
+    assert sudo_auth_messages("sudo: no password was provided") == (
+        "No sudo password was provided."
+    )
+
+
+def test_multiple_error_messages():
+    error = (
+        "Warning: previous incorrect password attempt\n"
+        "sudo: no password was provided"
+    )
+
+    assert sudo_auth_messages(error) == (
+        "No sudo password was provided."
+    )
