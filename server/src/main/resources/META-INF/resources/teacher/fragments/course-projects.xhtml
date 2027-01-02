@@ -142,7 +142,7 @@
             header="#{msg['teacher.firewall.heading']}" modal="true" resizable="false"
             draggable="false" closeOnEscape="true" width="600"
             styleClass="firewall-dialog">
-        <h:form id="firewallForm">
+        <h:panelGroup id="firewallForm" layout="block">
             <div class="flex flex-column gap-3">
                 <span class="text-sm font-medium"
                     rendered="#{not empty teacherProjectBean.selectedTeam}">#{teacherProjectBean.selectedTeam.name()}</span>
@@ -165,7 +165,7 @@
                     update=":appShell:appContent"
                     rendered="#{not teacherProjectBean.readOnly}"/>
             </div>
-        </h:form>
+        </h:panelGroup>
     </p:dialog>
 
     <p:card rendered="#{teacherProjectBean.hasResult}">
