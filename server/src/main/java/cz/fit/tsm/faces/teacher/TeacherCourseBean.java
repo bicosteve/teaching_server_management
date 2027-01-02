@@ -29,6 +29,7 @@ import cz.fit.tsm.service.CourseService;
 import cz.fit.tsm.service.FolderProvisioningService;
 import cz.fit.tsm.service.SubmissionScanService;
 import cz.fit.tsm.service.SubmissionStatusView;
+import jakarta.faces.context.FacesContext;
 import jakarta.inject.Named;
 
 @Named
@@ -54,11 +55,6 @@ public class TeacherCourseBean implements Serializable {
 	private String academicYear;
 	private CourseResponse selectedCourse;
 	private List<CourseResponse> courses = Collections.emptyList();
-
-	// Memoized submission status: the manage view reads it several times per
-	// render; rebuild only when the course changes or a scan was just requested.
-	private transient SubmissionStatusView.CourseStatus submissionStatusCache;
-	private UUID submissionStatusCourseId;
 
 	public TeacherCourseBean(CourseService courseService, HomeBean homeBean, @Lazy TeacherNavBean nav,
 			AssistantScopeService assistantScopeService,
@@ -268,7 +264,7 @@ public class TeacherCourseBean implements Serializable {
 		}
 		try {
 			submissionScanService.requestScan(selectedCourse.id(), user.id());
-			submissionStatusCache = null;
+			FacesContext.getCurrentInstance().getAttributes().remove(submissionStatusKey(selectedCourse.id()));
 			Messages.infoKey("teacher.submission.scanRequested");
 		}
 		catch (ResponseStatusException ex) {
@@ -286,11 +282,14 @@ public class TeacherCourseBean implements Serializable {
 			return new SubmissionStatusView.CourseStatus(java.util.List.of(), java.util.List.of());
 		}
 		UUID courseId = selectedCourse.id();
-		if (submissionStatusCache == null || !courseId.equals(submissionStatusCourseId)) {
-			submissionStatusCache = submissionStatusView.build(courseId);
-			submissionStatusCourseId = courseId;
-		}
-		return submissionStatusCache;
+		// The view reads this several times per render, so keep it for this request only: scan results
+		// are uploaded outside this session and must show on the next page view.
+		return (SubmissionStatusView.CourseStatus) FacesContext.getCurrentInstance().getAttributes()
+				.computeIfAbsent(submissionStatusKey(courseId), key -> submissionStatusView.build(courseId));
+	}
+
+	private static String submissionStatusKey(UUID courseId) {
+		return "submissionStatus:" + courseId;
 	}
 
 	public void cancelManage() {
