@@ -8,7 +8,6 @@
     </ui:include>
 
     <p:card styleClass="mb-3">
-        <h:form id="createAssignmentForm">
             <div class="flex align-items-end gap-2 flex-wrap">
                 <div class="flex flex-column gap-1 flex-grow-1">
                     <label for="newAssignmentName" class="text-sm font-normal text-color-secondary">#{msg['teacher.assignment.name']}</label>
@@ -31,12 +30,10 @@
                                  update=":appShell:appContent"
                                  rendered="#{not teacherAssignmentBean.readOnly}"/>
             </div>
-        </h:form>
     </p:card>
 
     <p:card styleClass="mb-3">
         <h2 class="text-base font-medium m-0 mb-3">#{msg['teacher.assignment.heading']}</h2>
-        <h:form id="assignmentsForm">
             <p:dataTable id="assignments" value="#{teacherAssignmentBean.assignments}" var="assignment"
                          stripedRows="true" styleClass="w-full" tableStyle="width:100%; table-layout:fixed"
                          emptyMessage="#{msg['teacher.assignment.empty']}">
@@ -51,6 +48,5 @@
                           title="#{assignment.description()}">#{assignment.description()}</span>
                 </p:column>
             </p:dataTable>
-        </h:form>
     </p:card>
 </ui:composition>
