@@ -55,15 +55,25 @@ import sys
 from operations.handlers.courses import CreateCourseHandler
 from operations.handlers.students import StudentImportHandler
 from operations.handlers.provisioning import ProvisionFoldersHandler
+from operations.handlers.teams import TeamImportHandler
+from operations.handlers.groups import team_group_name
+import uuid
 
 NAME, YEAR = "Operating Systems", "2026/2027"
-people = [{"login": "ann", "first_name": "Ann", "last_name": "A"}, {"login": "bob", "first_name": "Bob", "last_name": "B"}]
+people = [{"login": u, "first_name": u.title(), "last_name": "X"} for u in ("ann", "bob", "cleo")]
+TEAM = "Alpha Team"  # ann and bob; cleo is a student of the course who is NOT in the team
 steps = [
     ("create course", CreateCourseHandler(), {"name": NAME, "description": "e2e", "academic_year": YEAR}),
     ("provision students", StudentImportHandler(), {"provisioning": {"name": NAME, "academic_year": YEAR, "students": people}}),
+    ("import team", TeamImportHandler(), {"provisioning": {
+        "course_name": NAME, "academic_year": YEAR,
+        "teams": [{"team_name": TEAM, "members": [{"login": "ann"}, {"login": "bob"}]}],
+        "group_scope": {"version": 1, "complete": True, "target_project_id": str(uuid.uuid4()),
+                        "targets": [{"team_name": TEAM, "group_name": team_group_name(NAME, YEAR, TEAM), "exclusive": True}]}}}),
     ("provision folders", ProvisionFoldersHandler(), {"provisioning": {
         "course_name": NAME, "academic_year": YEAR,
-        "assignments": [{"name": "Lab 1", "logins": ["ann", "bob"]}], "projects": []}}),
+        "assignments": [{"name": "Lab 1", "logins": ["ann", "bob", "cleo"]}],
+        "projects": [{"name": "Proj A", "teams": [{"team_name": TEAM, "logins": ["ann", "bob"]}]}]}}),
 ]
 for label, handler, params in steps:
     handler.validate(params)
@@ -77,7 +87,7 @@ PY
 [[ $? -eq 0 ]] || { bad "a client handler failed (see above)"; exit 1; }
 
 step "Accounts created by the client"
-for u in ann bob; do
+for u in ann bob cleo; do
     info="$(id "$u" 2>&1)"
     expect_in "$u is in tsm-students" "tsm-students" "$info"
     expect_in "$u has a private group" "($u)" "$info"
@@ -90,7 +100,7 @@ find "$FILES_ROOT" -mindepth 1 -type d -printf '  %M %u:%g %p\n' | sort -k3
 
 step "Keys (client/scripts/install-student-key.sh)"
 mkdir -p /tmp/e2e && cd /tmp/e2e
-for u in ann bob; do
+for u in ann bob cleo; do
     ssh-keygen -q -t ed25519 -N '' -f "/tmp/e2e/$u"
     bash "$REPO/client/scripts/install-student-key.sh" "$u" "/tmp/e2e/$u.pub" >/dev/null 2>&1 && ok "key installed for $u" || bad "key install failed for $u"
 done
@@ -127,6 +137,32 @@ expect_in "cannot write at the files root" "Permission denied" "$(sftp_as ann "p
 COURSE_DIR_SFTP="${OWN_ANN%/assignments/*}"
 expect_in "cannot create files at the course folder level" "Permission denied" "$(sftp_as ann "put /tmp/e2e/work.txt $COURSE_DIR_SFTP/oops.txt")"
 [[ ! -e /tmp/e2e/pwned ]] && ok "the command= key option never ran" || bad "command= from a key was executed"
+
+step "Team folders (2770) over SFTP"
+TEAM_WS="$(find "$FILES_ROOT" -type d -name workspace -path '*alpha-team*' | head -1)"
+TEAM_SUB="$(find "$FILES_ROOT" -type d -name submission -path '*alpha-team*' | head -1)"
+[[ -n "$TEAM_WS" && -n "$TEAM_SUB" ]] || die "the team folders were not created"
+WS="${TEAM_WS#$FILES_ROOT}"; SUB="${TEAM_SUB#$FILES_ROOT}"
+printf '  team workspace (inside the chroot): %s\n  team submission: %s\n' "$WS" "$SUB"
+TEAM_MODE="$(stat -c '%a' "$TEAM_WS")"; TEAM_GROUP="$(stat -c '%G' "$TEAM_WS")"
+[[ "$TEAM_MODE" == 2770 && "$TEAM_GROUP" == c-*alpha-team* ]] && ok "workspace is 2770 and owned by the team group ($TEAM_GROUP)" || bad "workspace mode/group is $TEAM_MODE $TEAM_GROUP"
+echo "from ann" > /tmp/e2e/team-note.txt
+sftp_as ann "put /tmp/e2e/team-note.txt $WS/note.txt" >/dev/null
+[[ "$(cat "$TEAM_WS/note.txt" 2>/dev/null)" == "from ann" ]] && ok "a team member uploads into the team workspace" || bad "team member upload failed"
+sftp_as bob "get $WS/note.txt /tmp/e2e/team-back.txt" >/dev/null
+[[ "$(cat /tmp/e2e/team-back.txt 2>/dev/null)" == "from ann" ]] && ok "another member can read it" || bad "teammate cannot read the file"
+echo "from bob" > /tmp/e2e/team-edit.txt
+expect_in "KNOWN LIMIT: a teammate cannot overwrite the file in place (SFTP creates it 0644)" "Permission denied" "$(sftp_as bob "put /tmp/e2e/team-edit.txt $WS/note.txt")"
+sftp_as bob "rm $WS/note.txt" >/dev/null; sftp_as bob "put /tmp/e2e/team-edit.txt $WS/note.txt" >/dev/null
+[[ "$(cat "$TEAM_WS/note.txt" 2>/dev/null)" == "from bob" ]] && ok "...but he can delete and upload it again" || bad "delete and re-upload failed"
+sftp_as ann "put /tmp/e2e/team-note.txt $SUB/solution.txt" >/dev/null
+[[ -f "$TEAM_SUB/solution.txt" ]] && ok "a member can put the deliverable in the team submission folder" || bad "submission upload failed"
+expect_in "a student of the course who is not in the team cannot list the workspace" "Permission denied" "$(sftp_as cleo "ls $WS")"
+expect_in "...cannot write into the team submission folder" "Permission denied" "$(sftp_as cleo "put /tmp/e2e/team-note.txt $SUB/x.txt")"
+# a failed "get" prints no error as its last line, so check the real outcome: no file arrives
+rm -f /tmp/e2e/stolen.txt
+sftp_as cleo "get $SUB/solution.txt /tmp/e2e/stolen.txt" >/dev/null
+[[ ! -e /tmp/e2e/stolen.txt ]] && ok "...cannot read the team's deliverable" || bad "a non-member downloaded the team's deliverable"
 
 step "The policy as sshd applies it to a student"
 EFFECTIVE="$(/usr/sbin/sshd -T -C user=ann,addr=127.0.0.1,host=localhost,laddr=127.0.0.1,lport=22 2>/dev/null)"
