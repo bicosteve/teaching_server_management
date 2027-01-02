@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.ResourceBundle;
 import java.util.UUID;
 
@@ -30,11 +32,14 @@ class TeacherCourseBeanTest {
 
 	private FacesContext mockFacesContext;
 	private Application mockApplication;
+	/** What JSF keeps for one HTTP request; clear() stands for the next request. */
+	private final Map<Object, Object> requestAttributes = new HashMap<>();
 
 	@BeforeEach
 	void setUpFacesContext() throws Exception {
 		mockFacesContext = mock(FacesContext.class);
 		mockApplication = mock(Application.class);
+		when(mockFacesContext.getAttributes()).thenReturn(requestAttributes);
 		when(mockFacesContext.getApplication()).thenReturn(mockApplication);
 		ResourceBundle bundle = mock(ResourceBundle.class);
 		when(bundle.getString(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -247,5 +252,38 @@ class TeacherCourseBeanTest {
 		bean.scanSubmissions();
 		bean.getSubmissionStatus();
 		verify(statusView, times(2)).build(courseId);
+	}
+
+	@Test
+	void getSubmissionStatus_showsResultsThatArriveAfterAnEarlierPageView() {
+		UUID courseId = UUID.randomUUID();
+
+		HomeBean homeBean = mock(HomeBean.class);
+		UserPrincipal principal = mock(UserPrincipal.class);
+		when(homeBean.getCurrentPrincipal()).thenReturn(principal);
+
+		AssistantScopeService scopeService = mock(AssistantScopeService.class);
+		when(scopeService.canRead(principal, courseId)).thenReturn(true);
+
+		CourseService courseService = mock(CourseService.class);
+		when(courseService.getReadableCourse(principal, courseId)).thenReturn(new CourseResponse(
+				courseId, "PA1", "desc", "2026/2027", CourseStatus.SYNCED, false));
+
+		SubmissionStatusView.CourseStatus beforeScan =
+				new SubmissionStatusView.CourseStatus(java.util.List.of(), java.util.List.of());
+		SubmissionStatusView.CourseStatus afterScan =
+				new SubmissionStatusView.CourseStatus(java.util.List.of(), java.util.List.of());
+		SubmissionStatusView statusView = mock(SubmissionStatusView.class);
+		when(statusView.build(courseId)).thenReturn(beforeScan, afterScan);
+
+		TeacherCourseBean bean = newBean(courseService, homeBean, mock(TeacherNavBean.class),
+				scopeService, mock(FolderProvisioningService.class), mock(SubmissionScanService.class), statusView);
+		bean.selectCourse(courseId);
+		assertSame(beforeScan, bean.getSubmissionStatus());
+
+		// The client uploads scan results outside this session; the teacher then reloads the page.
+		requestAttributes.clear();
+
+		assertSame(afterScan, bean.getSubmissionStatus());
 	}
 }
