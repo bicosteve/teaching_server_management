@@ -26,6 +26,11 @@
 #   make test-server
 #   make test-client
 #
+# Code documentation (generated):
+#   make docs         # Python client (pdoc) + Java server (Javadoc) -> build/docs
+#   make docs-client  # needs:  pip install -r client/requirements.txt pdoc
+#   make docs-server  # runs Javadoc inside the running server container
+#
 # Host-run alternative (no Docker server; needs JDK 25 + local Postgres):
 #   make run      # mvnw spring-boot:run on the host, reading .env
 # -----------------------------------------------------------------------------
@@ -265,3 +270,34 @@ help:
 	@echo
 	@echo "First run:   make env && make up && make health   then open $(BASE_URL)/login"
 	@echo "Log in as:   admin / password   (also teacher / password, student / password)"
+
+# --- Code documentation ------------------------------------------------------
+
+.PHONY: docs docs-client docs-server
+
+DOCS_DIR := build/docs
+
+## docs: generate the code documentation (Python client + Java server) into build/docs
+docs: docs-client docs-server
+	@echo
+	@echo "Documentation written to $(DOCS_DIR)/client/index.html and $(DOCS_DIR)/server/index.html"
+
+## docs-client: API documentation of the Python client (pdoc) into build/docs/client
+docs-client:
+	@command -v pdoc >/dev/null 2>&1 || { \
+	  echo "ERROR: pdoc not found. Install it with:  pip install -r $(CLIENT_DIR)/requirements.txt pdoc"; exit 1; }
+	rm -rf $(DOCS_DIR)/client
+	cd $(CLIENT_DIR) && PYTHONPATH=. pdoc -o ../$(DOCS_DIR)/client --no-show-source config api operations ui \
+	  $$(find config api operations ui -name '*.py' ! -name '__init__.py' | sed 's#/#.#g; s#\.py$$##' | sort)
+
+## docs-server: Javadoc of the Java server into build/docs/server (needs the running stack: make up)
+docs-server: check-docker check-env
+	$(COMPOSE) exec -T server sh -c './mvnw -B -q dependency:build-classpath -Dmdep.outputFile=/tmp/classpath.txt \
+	  && rm -rf target/javadoc \
+	  && javadoc -quiet -Xdoclint:none -encoding UTF-8 -d target/javadoc -cp "$$(cat /tmp/classpath.txt)" \
+	       -sourcepath src/main/java -subpackages cz.fit.tsm \
+	       -windowtitle "Teaching Server Management" -doctitle "Teaching Server Management: server"'
+	rm -rf $(DOCS_DIR)/server $(DOCS_DIR)/javadoc
+	mkdir -p $(DOCS_DIR)
+	$(COMPOSE) exec -T server tar -C target -cf - javadoc | tar -C $(DOCS_DIR) -xf -
+	mv $(DOCS_DIR)/javadoc $(DOCS_DIR)/server

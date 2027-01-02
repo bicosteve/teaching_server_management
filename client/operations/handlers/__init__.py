@@ -1,3 +1,10 @@
+"""One handler per operation type.
+
+Courses and their folders, student accounts, teams and team groups, assignment/project folders,
+archiving, the firewall file and the read-only submission scan. Every handler validates the payload
+first and only then executes it.
+"""
+
 from operations.handlers.courses import (
 	CreateCourseHandler,
 	DeleteCourseHandler,

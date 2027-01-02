@@ -1,3 +1,5 @@
+"""Maps an operation type (for example ``CREATE_COURSE``) to its handler and runs it."""
+
 from __future__ import annotations
 
 from typing import Any
