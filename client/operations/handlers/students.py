@@ -9,8 +9,12 @@ import subprocess
 from config import (
     GETENT,
     GROUP_LOOKUP_TIMEOUT,
+    STUDENT_KEYS_DIR,
+    STUDENT_LOGIN_GROUP,
     STUDENT_LOGIN_PATTERN,
+    STUDENT_SHELL,
     USERADD,
+    RM,
     USERDEL,
     USERMOD,
 )
@@ -47,11 +51,20 @@ def _validate_student_entries(students: Any, *, allow_empty: bool) -> None:
 
 def _require_course_group(provisioning: dict[str, Any]) -> str:
     group = course_group_name(provisioning["name"], provisioning["academic_year"])
-    # Hard-fail if course group doesn't exist yet.
+    # Hard-fail before any account is created if the course group or the student login
+    # group (created by client/scripts/setup-student-sftp.sh) is missing. One getent call asks
+    # for both; it returns non-zero if either is unknown, and stdout says which ones exist.
     group_check = run_command(
-        [GETENT, "group", group], timeout=GROUP_LOOKUP_TIMEOUT
+        [GETENT, "group", group, STUDENT_LOGIN_GROUP], timeout=GROUP_LOOKUP_TIMEOUT
     )
     if group_check.returncode != 0:
+        stdout = group_check.stdout if isinstance(group_check.stdout, str) else ""
+        known = {line.split(":", 1)[0] for line in stdout.splitlines() if line}
+        if group in known and STUDENT_LOGIN_GROUP not in known:
+            raise RuntimeError(
+                f"Student login group {STUDENT_LOGIN_GROUP} does not exist — "
+                f"run client/scripts/setup-student-sftp.sh on this server first"
+            )
         raise RuntimeError(
             f"Course group {group} not provisioned yet — "
             f"approve/run course creation first"
@@ -92,7 +105,7 @@ def _provision_accounts(
         if not user_exists:
             try:
                 run_sudo(
-                    [USERADD, "-M", "-s", "/usr/sbin/nologin", login],
+                    [USERADD, "-M", "-U", "-s", STUDENT_SHELL, login],
                     sudo_password,
                 )
             except SudoAuthenticationError:
@@ -101,10 +114,11 @@ def _provision_accounts(
                 failed.append({"login": login, "error": str(exc)})
                 continue
 
-        # Add to course group (always, even for existing users).
+        # Add to the course group and to the SFTP policy group (always, even for existing
+        # users, so accounts created before the policy existed get it on the next run).
         try:
             run_sudo(
-                [USERMOD, "-aG", group, login],
+                [USERMOD, "-aG", f"{group},{STUDENT_LOGIN_GROUP}", login],
                 sudo_password,
             )
         except SudoAuthenticationError:
@@ -291,16 +305,26 @@ class StudentDeleteHandler(OperationHandler):
             # "already gone" and count it deleted (idempotent). A transient getent
             # failure could thus skip a present user, but the server re-filters the
             # live set on each poll, so such a user simply reappears and is retried.
-            if not user_exists:
-                deleted.append(login)
-                continue
+            if user_exists:
+                try:
+                    run_sudo([USERDEL, "--", login], sudo_password)
+                except SudoAuthenticationError:
+                    raise
+                except ShellCommandError as exc:
+                    failed.append({"login": login, "error": str(exc)})
+                    continue
 
+            # Revoke the student's SSH key as well. Done even when the account was already
+            # gone, so a re-run cleans up after an earlier deletion; `rm -f` is idempotent.
             try:
-                run_sudo([USERDEL, "--", login], sudo_password)
+                run_sudo([RM, "-f", "--", f"{STUDENT_KEYS_DIR}/{login}"], sudo_password)
             except SudoAuthenticationError:
                 raise
             except ShellCommandError as exc:
-                failed.append({"login": login, "error": str(exc)})
+                # Not counted as deleted: the server offers the login again and we retry.
+                failed.append(
+                    {"login": login, "error": f"account removed but its SSH key was not: {exc}"}
+                )
                 continue
 
             deleted.append(login)

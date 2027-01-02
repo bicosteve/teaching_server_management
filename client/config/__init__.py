@@ -40,6 +40,16 @@ USERADD = "/usr/sbin/useradd"
 USERMOD = "/usr/sbin/usermod"
 USERDEL = "/usr/sbin/userdel"
 
+# PROV-05 student login policy: students are SFTP-only. Their accounts have no home and a
+# nologin shell, and belong to this group; the sshd "Match Group" block installed by
+# client/scripts/setup-student-sftp.sh keys on it. The setup script creates the group.
+STUDENT_LOGIN_GROUP = "tsm-students"
+STUDENT_SHELL = "/usr/sbin/nologin"
+# Where install-student-key.sh keeps each student's public key (root-owned, one file per login).
+# Must match KEYS_DIR in client/scripts. DELETE_STUDENTS removes the file so a recreated login
+# can never inherit an old key.
+STUDENT_KEYS_DIR = "/etc/ssh/authorized_keys"
+
 # Student login validation (Linux username constraints).
 STUDENT_LOGIN_PATTERN = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 

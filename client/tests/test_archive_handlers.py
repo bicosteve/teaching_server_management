@@ -43,7 +43,7 @@ def single_login() -> dict:
 def test_archive_locks_each_present_login(
     archive_handler: ArchiveCourseHandler, two_logins: dict
 ) -> None:
-    """Both users present → usermod --lock run for each; none failed."""
+    """Both users present → each is locked AND expired; none failed."""
     with (
         patch("operations.handlers.archive.run_command", return_value=Mock(returncode=0)),
         patch("operations.handlers.archive.run_sudo") as mock_run_sudo,
@@ -56,9 +56,15 @@ def test_archive_locks_each_present_login(
     assert result["provisioned_logins"] == ["student_a", "student_b"]
     assert result["failed"] == []
     assert "locked 2/2" in result["message"]
-    assert mock_run_sudo.call_count == 2
-    first_cmd: list[str] = mock_run_sudo.call_args_list[0][0][0]
-    assert first_cmd == [USERMOD, "--lock", "student_a"]
+    commands = [call[0][0] for call in mock_run_sudo.call_args_list]
+    # --lock alone does not stop public-key SFTP (a key-only account has no hash to lock);
+    # the expiry date does, so every student gets both.
+    assert commands == [
+        [USERMOD, "--lock", "student_a"],
+        [USERMOD, "--expiredate", "1", "student_a"],
+        [USERMOD, "--lock", "student_b"],
+        [USERMOD, "--expiredate", "1", "student_b"],
+    ]
 
 
 # ── ArchiveCourseHandler: missing user skipped (no usermod) ───────────
@@ -104,7 +110,8 @@ def test_archive_partial_failure_one_login(
     assert len(result["failed"]) == 1
     assert result["failed"][0]["login"] == "student_b"
     assert "error" in result["failed"][0]
-    assert mock_run_sudo.call_count == 2
+    # student_a: lock + expire; student_b: the first command fails, the second is not attempted
+    assert mock_run_sudo.call_count == 3
 
 
 # ── ArchiveCourseHandler: sudo auth error propagates ──────────────────
@@ -142,9 +149,54 @@ def test_unarchive_unlocks_each_present_login(
     assert result["provisioned_logins"] == ["student_a", "student_b"]
     assert result["failed"] == []
     assert "unlocked 2/2" in result["message"]
-    assert mock_run_sudo.call_count == 2
-    first_cmd: list[str] = mock_run_sudo.call_args_list[0][0][0]
-    assert first_cmd == [USERMOD, "--unlock", "student_a"]
+    commands = [call[0][0] for call in mock_run_sudo.call_args_list]
+    # the expiry is cleared first: it is what gives key-based access back
+    assert commands == [
+        [USERMOD, "--expiredate", "-1", "student_a"],
+        [USERMOD, "--unlock", "student_a"],
+        [USERMOD, "--expiredate", "-1", "student_b"],
+        [USERMOD, "--unlock", "student_b"],
+    ]
+
+
+def test_unarchive_tolerates_the_no_password_unlock_message(
+    unarchive_handler: UnarchiveCourseHandler, two_logins: dict
+) -> None:
+    """Key-only accounts have no hash to unlock: that warning is not a failure."""
+
+    def sudo(command: list[str], password: str) -> None:
+        if "--unlock" in command:
+            raise ShellCommandError(
+                command=command,
+                returncode=1,
+                stderr="usermod: unlocking the user's password would result in a passwordless account.",
+            )
+
+    with (
+        patch("operations.handlers.archive.run_command", return_value=Mock(returncode=0)),
+        patch("operations.handlers.archive.run_sudo", side_effect=sudo),
+    ):
+        result = unarchive_handler.execute(two_logins, sudo_password="password123")
+
+    assert result["success"] is True
+    assert result["failed"] == []
+
+
+def test_unarchive_still_reports_other_unlock_errors(
+    unarchive_handler: UnarchiveCourseHandler, two_logins: dict
+) -> None:
+    def sudo(command: list[str], password: str) -> None:
+        if "--unlock" in command and "student_b" in command:
+            raise ShellCommandError(command=command, returncode=1, stderr="usermod: cannot lock /etc/shadow")
+
+    with (
+        patch("operations.handlers.archive.run_command", return_value=Mock(returncode=0)),
+        patch("operations.handlers.archive.run_sudo", side_effect=sudo),
+    ):
+        result = unarchive_handler.execute(two_logins, sudo_password="password123")
+
+    assert result["success"] is False
+    assert [f["login"] for f in result["failed"]] == ["student_b"]
 
 
 # ── validate: logins must be a list of valid logins ───────────────────

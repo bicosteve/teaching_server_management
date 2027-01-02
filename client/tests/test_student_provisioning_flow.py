@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from config import STUDENT_LOGIN_GROUP
 from operations.handlers.students import StudentImportHandler
 from operations.shell import ShellCommandError
 from ui.app import App
@@ -387,7 +388,7 @@ def test_retry_after_useradd_success_and_usermod_failure_reuses_account() -> Non
     assert second["provisioned_logins"] == ["student_a"]
     assert second_sudo.call_count == 1
     called = second_sudo.call_args.args[0]
-    assert called[1:] == ["-aG", group, "student_a"]
+    assert called[1:] == ["-aG", f"{group},{STUDENT_LOGIN_GROUP}", "student_a"]
     assert called[0].endswith("usermod")
     assert "useradd" not in called[0]
     assert "userdel" not in called[0]
